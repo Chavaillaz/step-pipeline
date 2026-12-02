@@ -1,0 +1,429 @@
+package com.chavaillaz.pipeline.reactor;
+
+import static com.chavaillaz.pipeline.StepOutcome.CANCELLED;
+import static com.chavaillaz.pipeline.StepOutcome.FAILED;
+import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
+import static com.chavaillaz.pipeline.StepOutcome.REJECTED;
+import static com.chavaillaz.pipeline.StepOutcome.SKIPPED;
+import static com.chavaillaz.pipeline.StepOutcome.SUCCEEDED;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.assertj.core.api.Assertions.tuple;
+
+import java.io.IOException;
+import java.time.Duration;
+import java.util.List;
+import java.util.NoSuchElementException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import reactor.test.StepVerifier;
+
+import com.chavaillaz.pipeline.ManualTicker;
+import com.chavaillaz.pipeline.Outcome;
+import com.chavaillaz.pipeline.PipelineOptions;
+import com.chavaillaz.pipeline.PipelineResult;
+import com.chavaillaz.pipeline.RecordingWriter;
+import com.chavaillaz.pipeline.RejectedException;
+import com.chavaillaz.pipeline.RejectionPolicy;
+import com.chavaillaz.pipeline.RunReport;
+import com.chavaillaz.pipeline.StepContext;
+import com.chavaillaz.pipeline.StepResult;
+
+@DisplayName("Reactor pipeline")
+class ReactorPipelineTest {
+
+    final ManualTicker ticker = new ManualTicker();
+    final RecordingWriter writer = new RecordingWriter();
+    final PipelineOptions options = writer.options(ticker);
+
+    final ReactorPipeline<String, Integer> intake = ReactorPipeline.<String>builder("intake")
+            .options(options)
+            .map("parse", Integer::parseInt)
+            .check("positive", value -> value > 0, "must be positive")
+            .flatMap("double", value -> Mono.just(value * 2))
+            .step("persist", value -> Mono.empty())
+            .build();
+
+    static List<Object> outcomes(RunReport report) {
+        return report.steps().stream()
+                .map(step -> (Object) tuple(step.name(), step.outcome()))
+                .toList();
+    }
+
+    @Nested
+    @DisplayName("Declared steps")
+    class Declared {
+
+        @Test
+        @DisplayName("Emits the value the steps produced")
+        void emitsValue() {
+            StepVerifier.create(intake.run("21")).expectNext(42).verifyComplete();
+
+            assertThat(intake.name()).isEqualTo("intake");
+            assertThat(writer.single().outcome()).isEqualTo(Outcome.SUCCEEDED);
+            assertThat(outcomes(writer.single())).containsExactly(tuple("parse", SUCCEEDED),
+                    tuple("positive", SUCCEEDED), tuple("double", SUCCEEDED), tuple("persist", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Runs nothing before subscription, and anew at each subscription")
+        void runsAtSubscription() {
+            Mono<Integer> run = intake.run("1");
+            assertThat(writer.reports()).isEmpty();
+
+            run.block();
+            run.block();
+
+            assertThat(writer.reports()).hasSize(2);
+        }
+
+        @Test
+        @DisplayName("Fails with a rejection naming the step of a check that does not hold")
+        void rejectsCheck() {
+            StepVerifier.create(intake.run("-1"))
+                    .expectErrorSatisfies(error -> assertThat(error)
+                            .isInstanceOf(RejectedException.class)
+                            .hasMessage("intake rejected by positive: must be positive"))
+                    .verify();
+
+            assertThat(outcomes(writer.single())).containsExactly(tuple("parse", SUCCEEDED),
+                    tuple("positive", REJECTED), tuple("double", NOT_RUN), tuple("persist", NOT_RUN));
+        }
+
+        @Test
+        @DisplayName("Emits how each run ended without failing, a stream going on after a rejection")
+        void evaluatesStream() {
+            List<Outcome> outcomes = Flux.just("1", "-1", "x", "2")
+                    .concatMap(intake::evaluate)
+                    .map(PipelineResult::outcome)
+                    .collectList()
+                    .block();
+
+            assertThat(outcomes).containsExactly(Outcome.SUCCEEDED, Outcome.REJECTED, Outcome.FAILED,
+                    Outcome.SUCCEEDED);
+        }
+
+        @Test
+        @DisplayName("Fails a step whose publisher completes without the value the next steps need")
+        void failsEmptyStep() {
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("lookup")
+                    .options(options)
+                    .flatMap("find", value -> Mono.<String>empty())
+                    .build();
+
+            StepVerifier.create(pipeline.run("id"))
+                    .expectErrorSatisfies(error -> assertThat(error)
+                            .isInstanceOf(NoSuchElementException.class)
+                            .hasMessage("The step find completed without a value"))
+                    .verify();
+        }
+
+        @Test
+        @DisplayName("Fails a synchronous step producing no value")
+        void failsNullStep() {
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("nulls")
+                    .options(options)
+                    .map("nothing", value -> (String) null)
+                    .build();
+
+            StepVerifier.create(pipeline.run("id"))
+                    .expectErrorMessage("The step nothing produced no value")
+                    .verify();
+        }
+
+        @Test
+        @DisplayName("Fails with the exception a step failed with, unchanged, even checked")
+        void failsUnchanged() {
+            IOException thrown = new IOException("Disk full");
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("io")
+                    .options(options)
+                    .flatMap("write", value -> Mono.<String>error(thrown))
+                    .build();
+
+            StepVerifier.create(pipeline.run("id")).verifyErrorMatches(error -> error == thrown);
+            assertThat(outcomes(writer.single())).containsExactly(tuple("write", FAILED));
+        }
+
+        @Test
+        @DisplayName("Fails with the exception of the application rejecting the input, unchanged")
+        void rejectsOnApplicationException() {
+            IllegalArgumentException thrown = new IllegalArgumentException("Unknown currency");
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("currency")
+                    .options(options.toBuilder().rejectOn(IllegalArgumentException.class).build())
+                    .rule("currency", value -> Mono.error(thrown))
+                    .build();
+
+            StepVerifier.create(pipeline.run("id")).verifyErrorMatches(error -> error == thrown);
+            assertThat(writer.single().outcome()).isEqualTo(Outcome.REJECTED);
+        }
+
+        @Test
+        @DisplayName("Awaits the publisher of a step, the value passing on unchanged")
+        void awaitsStep() {
+            AtomicBoolean saved = new AtomicBoolean();
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("save")
+                    .options(options)
+                    .step("save", value -> Mono.fromRunnable(() -> saved.set(true)))
+                    .build();
+
+            StepVerifier.create(pipeline.run("value")).expectNext("value").verifyComplete();
+            assertThat(saved).isTrue();
+        }
+
+        @Test
+        @DisplayName("Skips a step whose condition does not hold")
+        void skipsStep() {
+            ReactorPipeline<Integer, Integer> pipeline = ReactorPipeline.<Integer>builder("alerts")
+                    .options(options)
+                    .step("alert", value -> Mono.empty()).when(value -> value > 100)
+                    .build();
+
+            StepVerifier.create(pipeline.run(5)).expectNext(5).verifyComplete();
+            assertThat(outcomes(writer.single())).containsExactly(tuple("alert", SKIPPED));
+        }
+
+        @Test
+        @DisplayName("Fails the step whose condition throws")
+        void failsCondition() {
+            ReactorPipeline<Integer, Integer> pipeline = ReactorPipeline.<Integer>builder("conditions")
+                    .options(options)
+                    .step("alert", value -> Mono.empty())
+                    .when(value -> {
+                        throw new IllegalStateException("No threshold");
+                    })
+                    .build();
+
+            StepVerifier.create(pipeline.run(5)).verifyErrorMessage("No threshold");
+            assertThat(outcomes(writer.single())).containsExactly(tuple("alert", FAILED));
+        }
+
+        @Test
+        @DisplayName("Writes the summary of a cancelled run, naming the step it was running")
+        void summarizesCancellation() {
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("slow")
+                    .options(options)
+                    .flatMap("wait", value -> Mono.<String>never())
+                    .step("send", value -> Mono.empty())
+                    .build();
+
+            Disposable subscription = pipeline.run("value").subscribe();
+            subscription.dispose();
+
+            RunReport report = writer.single();
+            assertThat(report.outcome()).isEqualTo(Outcome.CANCELLED);
+            assertThat(outcomes(report)).containsExactly(tuple("wait", CANCELLED), tuple("send", NOT_RUN));
+        }
+
+        @Test
+        @DisplayName("Writes the summary of a run that a timeout cancelled")
+        void summarizesTimeout() {
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("timeout")
+                    .options(options)
+                    .flatMap("wait", value -> Mono.<String>never())
+                    .build();
+
+            StepVerifier.create(pipeline.run("value").timeout(Duration.ofMillis(50)))
+                    .expectError(java.util.concurrent.TimeoutException.class)
+                    .verify();
+
+            assertThat(writer.single().outcome()).isEqualTo(Outcome.CANCELLED);
+        }
+
+        @Test
+        @DisplayName("Runs the rules following a rejection when the pipeline continues after one")
+        void continuesRules() {
+            ReactorPipeline<Integer, Integer> pipeline = ReactorPipeline.<Integer>builder("rules")
+                    .options(options)
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .check("positive", value -> value > 0, "must be positive")
+                    .rules(List.of(2, 3), divisor -> "divisible by " + divisor, (divisor, value) ->
+                            value % divisor == 0 ? Mono.empty() : Mono.error(new RejectedException("not " + divisor)))
+                    .step("persist", value -> Mono.empty())
+                    .build();
+
+            PipelineResult<Integer> result = pipeline.evaluate(-3).block();
+
+            assertThat(result).isInstanceOf(PipelineResult.Rejected.class);
+            assertThat(outcomes(result.report())).containsExactly(tuple("positive", REJECTED),
+                    tuple("divisible by 2", REJECTED), tuple("divisible by 3", SUCCEEDED),
+                    tuple("persist", NOT_RUN));
+        }
+
+        @Test
+        @DisplayName("Records the attributes given from the callbacks of a publisher to the context its function captured")
+        void recordsAttributes() {
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("attributes")
+                    .options(options)
+                    .flatMap("lookup", value -> {
+                        StepContext step = StepContext.current();
+                        return Mono.just(value)
+                                .publishOn(Schedulers.parallel())
+                                .doOnNext(found -> step.attribute("customer", found));
+                    })
+                    .map("upper", value -> value.toUpperCase(java.util.Locale.ROOT))
+                    .build();
+
+            StepVerifier.create(pipeline.run("c-42")).expectNext("C-42").verifyComplete();
+            assertThat(writer.single().steps().getFirst().attributes()).containsEntry("customer", "c-42");
+        }
+
+        @Test
+        @DisplayName("Refuses a condition on a step producing the value of the next ones")
+        void refusesConditionOnMap() {
+            ReactorPipeline.Builder<String, Integer> builder = ReactorPipeline.<String>builder("map")
+                    .flatMap("parse", value -> Mono.just(Integer.parseInt(value)));
+
+            assertThatIllegalStateException().isThrownBy(() -> builder.when(value -> true));
+        }
+
+    }
+
+    @Nested
+    @DisplayName("Body")
+    class Body {
+
+        @Test
+        @DisplayName("Records the steps of the chain the body builds")
+        void recordsSteps() {
+            ReactorPipeline<String, Integer> pipeline = ReactorPipeline.<String>builder("body")
+                    .options(options)
+                    .body((input, run) -> Mono.fromCallable(() -> Integer.parseInt(input))
+                            .transform(run.step("parse"))
+                            .flatMap(value -> Mono.just(value * 2).transform(run.step("double"))));
+
+            StepVerifier.create(pipeline.run("21")).expectNext(42).verifyComplete();
+            assertThat(outcomes(writer.single())).containsExactly(tuple("parse", SUCCEEDED), tuple("double", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Records what a step gives its context, the key, the skipped steps and the run's values")
+        void recordsDetails() {
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("details")
+                    .options(options)
+                    .body((input, run) -> {
+                        assertThat(run.pipeline()).isEqualTo("details");
+                        run.key(input);
+                        run.attribute("source", "queue").note("received");
+                        run.skip("alert");
+                        return run.step("lookup", step -> Mono.just("C-42")
+                                .doOnNext(customer -> step.attribute("customer", customer)));
+                    });
+
+            StepVerifier.create(pipeline.run("K-1")).expectNext("C-42").verifyComplete();
+            RunReport report = writer.single();
+            assertThat(report.key()).isEqualTo("K-1");
+            assertThat(report.attributes()).containsEntry("source", "queue");
+            assertThat(outcomes(report)).containsExactly(tuple("alert", SKIPPED), tuple("lookup", SUCCEEDED));
+            assertThat(report.steps().get(1).attributes()).containsEntry("customer", "C-42");
+        }
+
+        @Test
+        @DisplayName("Succeeds without value when the body completes empty")
+        void completesEmpty() {
+            ReactorPipeline<String, Void> pipeline = ReactorPipeline.<String>builder("empty")
+                    .options(options)
+                    .body((input, run) -> Mono.<Void>empty().transform(run.step("nothing")));
+
+            StepVerifier.create(pipeline.run("value")).verifyComplete();
+            PipelineResult<Void> result = pipeline.evaluate("value").block();
+            assertThat(result).isInstanceOfSatisfying(PipelineResult.Succeeded.class,
+                    succeeded -> assertThat(succeeded.value()).isNull());
+        }
+
+        @Test
+        @DisplayName("Rejects with a check, and goes on through the rules when the pipeline continues")
+        void checksAndContinues() {
+            ReactorPipeline<Integer, Integer> stopping = ReactorPipeline.<Integer>builder("stopping")
+                    .options(options)
+                    .body((input, run) -> run.check("positive", () -> input > 0, "must be positive")
+                            .then(Mono.just(input).transform(run.step("persist"))));
+            ReactorPipeline<Integer, Integer> continuing = ReactorPipeline.<Integer>builder("continuing")
+                    .options(options)
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .body((input, run) -> run.check("positive", () -> input > 0, "must be positive")
+                            .then(Mono.<Integer>error(new RejectedException("must be even"))
+                                    .transform(run.rule("even")))
+                            .then(run.rule("odd", step -> Mono.just(input)))
+                            .then(Mono.just(input).transform(run.step("persist"))));
+
+            StepVerifier.create(stopping.run(-1)).verifyError(RejectedException.class);
+            StepVerifier.create(continuing.run(-1)).verifyError(RejectedException.class);
+
+            assertThat(outcomes(writer.reports().get(0))).containsExactly(tuple("positive", REJECTED));
+            assertThat(outcomes(writer.reports().get(1))).containsExactly(tuple("positive", REJECTED),
+                    tuple("even", REJECTED), tuple("odd", SUCCEEDED), tuple("persist", NOT_RUN));
+            assertThat(writer.reports().get(1).reason()).isEqualTo("must be positive; must be even");
+        }
+
+        @Test
+        @DisplayName("Emits whether a check holds")
+        void emitsCheck() {
+            ReactorPipeline<Integer, Boolean> pipeline = ReactorPipeline.<Integer>builder("check")
+                    .options(options)
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .body((input, run) -> run.check("positive", () -> input > 0, "must be positive"));
+
+            StepVerifier.create(pipeline.run(1)).expectNext(true).verifyComplete();
+            StepVerifier.create(pipeline.evaluate(-1).map(PipelineResult::outcome))
+                    .expectNext(Outcome.REJECTED)
+                    .verifyComplete();
+        }
+
+        @Test
+        @DisplayName("Records the steps a chain runs concurrently")
+        void recordsConcurrentSteps() {
+            ReactorPipeline<String, Integer> pipeline = ReactorPipeline.<String>builder("zip")
+                    .options(options)
+                    .body((input, run) -> Mono.zip(
+                                    Mono.just(1).subscribeOn(Schedulers.parallel()).transform(run.step("left")),
+                                    Mono.just(2).subscribeOn(Schedulers.parallel()).transform(run.step("right")))
+                            .map(pair -> pair.getT1() + pair.getT2()));
+
+            StepVerifier.create(pipeline.run("value")).expectNext(3).verifyComplete();
+            assertThat(writer.single().steps()).extracting(StepResult::name)
+                    .containsExactlyInAnyOrder("left", "right");
+        }
+
+        @Test
+        @DisplayName("Records a step anew at each subscription, such as a retry")
+        void recordsRetries() {
+            AtomicInteger attempts = new AtomicInteger();
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("retry")
+                    .options(options)
+                    .body((input, run) -> Mono.fromCallable(() -> {
+                                if (attempts.incrementAndGet() < 2) {
+                                    throw new IllegalStateException("Busy");
+                                }
+                                return input;
+                            })
+                            .transform(run.step("call"))
+                            .retry(1));
+
+            StepVerifier.create(pipeline.run("value")).expectNext("value").verifyComplete();
+            assertThat(writer.single().steps()).extracting(StepResult::outcome).containsExactly(FAILED, SUCCEEDED);
+        }
+
+        @Test
+        @DisplayName("Fails a run whose body throws while building its chain")
+        void failsBuilding() {
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("broken")
+                    .options(options)
+                    .body((input, run) -> {
+                        throw new IllegalStateException("No chain");
+                    });
+
+            StepVerifier.create(pipeline.run("value")).verifyErrorMessage("No chain");
+            assertThat(writer.single().outcome()).isEqualTo(Outcome.FAILED);
+        }
+
+    }
+
+}
