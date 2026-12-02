@@ -55,3 +55,29 @@ jobs:
         uses: sonarsource/sonarqube-quality-gate-action@v1
         timeout-minutes: 5
 
+  oldest:
+    name: Oldest APIs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up
+        uses: ./.github/actions/setup
+
+      - name: Compile
+        # With the versions of the APIs the POM declares, as the library is released
+        run: mvn -B compile
+
+      - name: Build
+        # The classes compiled above are kept as they are: the tests alone are compiled with the oldest versions of
+        # Reactor, Mutiny, OpenTelemetry and Micrometer the README names, and run on them, as an application
+        # managing these versions itself may run the library. The enforcer is skipped, the test kits of these
+        # versions asking for other versions of their own dependencies than the ones the POM manages
+        run: >-
+          mvn -B verify -Dmaven.main.skip -Denforcer.skip
+          -Dreactor.version=2022.0.22
+          -Dmutiny.version=2.0.0
+          -Dopentelemetry.version=1.32.0
+          -Dopentelemetry-reactor.version=1.32.0-alpha
+          -Dmicrometer.version=1.11.12

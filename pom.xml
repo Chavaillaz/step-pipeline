@@ -41,6 +41,15 @@
              built. The release script sets it along with the version, through versions:set -->
         <project.build.outputTimestamp>2026-12-02T00:00:00Z</project.build.outputTimestamp>
         <maven.compiler.failOnWarning>true</maven.compiler.failOnWarning>
+        <!-- The versions of the APIs the integrations are built on, which a build of the code quality workflow
+             replaces with the oldest ones the README supports -->
+        <reactor.version>2026.0.0</reactor.version>
+        <mutiny.version>3.3.2</mutiny.version>
+        <opentelemetry.version>1.68.0</opentelemetry.version>
+        <micrometer.version>1.18.0</micrometer.version>
+        <!-- The Reactor instrumentation of OpenTelemetry the tests run the context of a step through, whose version
+             follows the one of OpenTelemetry -->
+        <opentelemetry-reactor.version>2.34.0-alpha</opentelemetry-reactor.version>
     </properties>
 
     <dependencyManagement>
@@ -62,21 +71,21 @@
             <dependency>
                 <groupId>io.projectreactor</groupId>
                 <artifactId>reactor-bom</artifactId>
-                <version>2026.0.0</version>
+                <version>${reactor.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
             <dependency>
                 <groupId>io.opentelemetry</groupId>
                 <artifactId>opentelemetry-bom</artifactId>
-                <version>1.68.0</version>
+                <version>${opentelemetry.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
             <dependency>
                 <groupId>io.micrometer</groupId>
                 <artifactId>micrometer-bom</artifactId>
-                <version>1.18.0</version>
+                <version>${micrometer.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
@@ -121,7 +130,7 @@
         <dependency>
             <groupId>io.smallrye.reactive</groupId>
             <artifactId>mutiny</artifactId>
-            <version>3.3.2</version>
+            <version>${mutiny.version}</version>
             <optional>true</optional>
         </dependency>
         <dependency>
@@ -170,7 +179,7 @@
         <dependency>
             <groupId>io.opentelemetry.instrumentation</groupId>
             <artifactId>opentelemetry-reactor-3.1</artifactId>
-            <version>2.34.0-alpha</version>
+            <version>${opentelemetry-reactor.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
