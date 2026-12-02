@@ -1,0 +1,301 @@
+package com.chavaillaz.pipeline.opentelemetry;
+
+import static io.opentelemetry.api.common.AttributeKey.booleanKey;
+import static io.opentelemetry.api.common.AttributeKey.doubleKey;
+import static io.opentelemetry.api.common.AttributeKey.longKey;
+import static io.opentelemetry.api.common.AttributeKey.stringKey;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanContext;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.api.trace.Tracer;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.Scope;
+import io.opentelemetry.instrumentation.reactor.v3_1.ContextPropagationOperator;
+import io.opentelemetry.sdk.metrics.data.HistogramPointData;
+import io.opentelemetry.sdk.metrics.data.MetricData;
+import io.opentelemetry.sdk.testing.junit5.OpenTelemetryExtension;
+import io.opentelemetry.sdk.trace.data.EventData;
+import io.opentelemetry.sdk.trace.data.SpanData;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
+
+import com.chavaillaz.pipeline.Pipeline;
+import com.chavaillaz.pipeline.PipelineOptions;
+import com.chavaillaz.pipeline.StepContext;
+import com.chavaillaz.pipeline.reactor.ReactorPipeline;
+
+@DisplayName("OpenTelemetry observer")
+class OpenTelemetryObserverTest {
+
+    @RegisterExtension
+    static final OpenTelemetryExtension OTEL = OpenTelemetryExtension.create();
+
+    static PipelineOptions options(OpenTelemetryObserver observer) {
+        return PipelineOptions.builder()
+                .summaryWriter(report -> {
+                })
+                .observer(observer)
+                .build();
+    }
+
+    static SpanData span(String name) {
+        return OTEL.getSpans().stream()
+                .filter(span -> span.getName().equals(name))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No span " + name + " in " + OTEL.getSpans()));
+    }
+
+    static Tracer tracer() {
+        return OTEL.getOpenTelemetry().getTracer("test");
+    }
+
+    /**
+     * Created within each test: the extension resets the meters before it, which instruments created earlier miss.
+     */
+    static OpenTelemetryObserver observer() {
+        return OpenTelemetryObserver.of(OTEL.getOpenTelemetry());
+    }
+
+    @Test
+    @DisplayName("Gives the run a span, and each step a span child of it, named after them")
+    void givesSpans() {
+        Pipeline.<String>builder("intake")
+                .options(options(observer()))
+                .key(value -> "K-" + value)
+                .map("parse", value -> {
+                    StepContext.current().attribute("length", value.length())
+                            .attribute("ratio", 0.5)
+                            .attribute("valid", true)
+                            .attribute("source", new StringBuilder("queue"))
+                            .attribute("missing", null)
+                            .attribute("small", (short) 3);
+                    return Integer.parseInt(value);
+                })
+                .step("persist", value -> {
+                })
+                .build()
+                .run("42");
+
+        SpanData run = span("intake");
+        SpanData parse = span("parse");
+        SpanData persist = span("persist");
+        assertThat(run.getParentSpanContext().isValid()).isFalse();
+        assertThat(parse.getParentSpanId()).isEqualTo(run.getSpanId());
+        assertThat(persist.getParentSpanId()).isEqualTo(run.getSpanId());
+        assertThat(run.getAttributes().get(stringKey("pipeline.name"))).isEqualTo("intake");
+        assertThat(run.getAttributes().get(stringKey("pipeline.key"))).isEqualTo("K-42");
+        assertThat(run.getAttributes().get(stringKey("pipeline.outcome"))).isEqualTo("succeeded");
+        assertThat(parse.getAttributes().get(stringKey("pipeline.step"))).isEqualTo("parse");
+        assertThat(parse.getAttributes().get(stringKey("pipeline.outcome"))).isEqualTo("succeeded");
+        assertThat(parse.getAttributes().get(longKey("length"))).isEqualTo(2L);
+        assertThat(parse.getAttributes().get(doubleKey("ratio"))).isEqualTo(0.5);
+        assertThat(parse.getAttributes().get(booleanKey("valid"))).isTrue();
+        assertThat(parse.getAttributes().get(stringKey("source"))).isEqualTo("queue");
+        assertThat(parse.getAttributes().get(longKey("small"))).isEqualTo(3L);
+        assertThat(parse.getStatus().getStatusCode()).isEqualTo(StatusCode.UNSET);
+    }
+
+    @Test
+    @DisplayName("Makes the run a child of the span current when it starts, and its steps current while they run")
+    void makesCurrent() {
+        AtomicReference<SpanContext> inStep = new AtomicReference<>();
+        AtomicReference<SpanContext> inSummary = new AtomicReference<>();
+        Pipeline<String, String> pipeline = Pipeline.<String>builder("current")
+                .options(PipelineOptions.builder()
+                        .observer(observer())
+                        .summaryWriter(report -> inSummary.set(Span.current().getSpanContext()))
+                        .build())
+                .step("work", value -> inStep.set(Span.current().getSpanContext()))
+                .build();
+        Span parent = tracer().spanBuilder("parent").startSpan();
+
+        Scope scope = parent.makeCurrent();
+        try {
+            pipeline.run("value");
+        } finally {
+            scope.close();
+            parent.end();
+        }
+
+        assertThat(span("current").getParentSpanId()).isEqualTo(parent.getSpanContext().getSpanId());
+        assertThat(inStep.get()).isEqualTo(span("work").getSpanContext());
+        assertThat(inSummary.get()).isEqualTo(span("current").getSpanContext());
+    }
+
+    @Test
+    @DisplayName("Leaves the status of a rejected step unset, with an event giving its reason")
+    void marksRejection() {
+        Pipeline.<Integer>builder("checks")
+                .options(options(observer()))
+                .check("positive", value -> value > 0, "must be positive")
+                .build()
+                .evaluate(-1);
+
+        SpanData check = span("positive");
+        assertThat(check.getStatus().getStatusCode()).isEqualTo(StatusCode.UNSET);
+        assertThat(check.getAttributes().get(stringKey("pipeline.outcome"))).isEqualTo("rejected");
+        assertThat(check.getEvents()).extracting(EventData::getName).containsExactly("pipeline.rejected");
+        assertThat(check.getEvents().getFirst().getAttributes().get(stringKey("pipeline.reason")))
+                .isEqualTo("must be positive");
+        SpanData run = span("checks");
+        assertThat(run.getStatus().getStatusCode()).isEqualTo(StatusCode.UNSET);
+        assertThat(run.getAttributes().get(stringKey("pipeline.reason"))).isEqualTo("must be positive");
+    }
+
+    @Test
+    @DisplayName("Records the exception of a failed step on its span, both statuses being errors")
+    void marksFailure() {
+        Pipeline.<String>builder("failing")
+                .options(options(observer()))
+                .step("persist", value -> {
+                    throw new IllegalStateException("Database down");
+                })
+                .build()
+                .evaluate("value");
+
+        SpanData step = span("persist");
+        SpanData run = span("failing");
+        assertThat(step.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
+        assertThat(step.getStatus().getDescription()).isEqualTo("IllegalStateException: Database down");
+        assertThat(step.getEvents()).extracting(EventData::getName).containsExactly("exception");
+        assertThat(run.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
+        assertThat(run.getEvents()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Records the exception on the span of the run failing outside of its steps")
+    void marksRunFailure() {
+        Pipeline.<String>builder("outside")
+                .options(options(observer()))
+                .body((input, run) -> {
+                    run.attribute("source", "queue");
+                    throw new IllegalStateException("Between steps");
+                })
+                .evaluate("value");
+
+        SpanData run = span("outside");
+        assertThat(run.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
+        assertThat(run.getEvents()).extracting(EventData::getName).containsExactly("exception");
+        assertThat(run.getAttributes().get(stringKey("source"))).isEqualTo("queue");
+    }
+
+    @Test
+    @DisplayName("Records the steps as events of the span of the run when they have no span of their own")
+    void recordsEvents() {
+        OpenTelemetryObserver events = OpenTelemetryObserver.builder(OTEL.getOpenTelemetry())
+                .stepSpans(false)
+                .build();
+        Pipeline.<Integer>builder("events")
+                .options(options(events))
+                .step("first", value -> {
+                })
+                .check("positive", value -> value > 0, "must be positive")
+                .build()
+                .evaluate(-1);
+
+        assertThat(OTEL.getSpans()).extracting(SpanData::getName).containsExactly("events");
+        List<EventData> recorded = span("events").getEvents();
+        assertThat(recorded).extracting(EventData::getName).containsExactly("first", "positive");
+        assertThat(recorded.get(1).getAttributes().get(stringKey("pipeline.reason"))).isEqualTo("must be positive");
+        assertThat(recorded.get(0).getAttributes().get(stringKey("pipeline.outcome"))).isEqualTo("succeeded");
+    }
+
+    @Test
+    @DisplayName("Records the durations of the runs and of the steps by name and outcome")
+    void recordsDurations() {
+        Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("measured")
+                .options(options(observer()))
+                .check("positive", value -> value > 0, "must be positive")
+                .build();
+
+        pipeline.evaluate(1);
+        pipeline.evaluate(-1);
+
+        MetricData steps = metric("pipeline.step.duration");
+        assertThat(steps.getUnit()).isEqualTo("s");
+        assertThat(points(steps, "measured"))
+                .extracting(point -> point.getAttributes().get(stringKey("pipeline.outcome")),
+                        point -> point.getAttributes().get(stringKey("pipeline.step")),
+                        HistogramPointData::getCount)
+                .containsExactlyInAnyOrder(tuple("succeeded", "positive", 1L), tuple("rejected", "positive", 1L));
+        assertThat(points(metric("pipeline.run.duration"), "measured"))
+                .extracting(point -> point.getAttributes().get(stringKey("pipeline.outcome")))
+                .containsExactlyInAnyOrder("succeeded", "rejected");
+    }
+
+    @Test
+    @DisplayName("Records no duration when the metrics are left out")
+    void leavesMetricsOut() {
+        OpenTelemetryObserver tracesOnly = OpenTelemetryObserver.builder(OTEL.getOpenTelemetry())
+                .metrics(false)
+                .build();
+
+        Pipeline.<Integer>builder("traced")
+                .options(options(tracesOnly))
+                .step("only", value -> {
+                })
+                .build()
+                .run(1);
+
+        assertThat(OTEL.getMetrics())
+                .filteredOn(metric -> metric.getName().startsWith("pipeline."))
+                .allSatisfy(metric -> assertThat(points(metric, "traced")).isEmpty());
+        assertThat(OTEL.getSpans()).hasSize(2);
+    }
+
+    MetricData metric(String name) {
+        return OTEL.getMetrics().stream()
+                .filter(metric -> metric.getName().equals(name))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No metric " + name));
+    }
+
+    List<HistogramPointData> points(MetricData metric, String pipeline) {
+        return metric.getHistogramData().getPoints().stream()
+                .filter(point -> pipeline.equals(point.getAttributes().get(stringKey("pipeline.name"))))
+                .toList();
+    }
+
+    @Test
+    @DisplayName("Writes the span of a step into the context of the subscription for the Reactor instrumentation")
+    void writesReactorContext() {
+        ContextPropagationOperator operator = ContextPropagationOperator.create();
+        operator.registerOnEachOperator();
+        try {
+            Span outer = tracer().spanBuilder("outer").startSpan();
+            AtomicReference<SpanContext> parentOfNested = new AtomicReference<>();
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("reactive")
+                    .options(options(observer()))
+                    .flatMap("call", value -> Mono.just(value).map(found -> {
+                        Span nested = tracer().spanBuilder("nested").startSpan();
+                        parentOfNested.set(Span.current().getSpanContext());
+                        nested.end();
+                        return found;
+                    }))
+                    .build();
+
+            StepVerifier.create(pipeline.run("value")
+                            .contextWrite(context -> ContextPropagationOperator.storeOpenTelemetryContext(
+                                    context, Context.root().with(outer))))
+                    .expectNext("value")
+                    .verifyComplete();
+            outer.end();
+
+            assertThat(parentOfNested.get()).isEqualTo(span("call").getSpanContext());
+            assertThat(span("nested").getParentSpanId()).isEqualTo(span("call").getSpanId());
+            assertThat(ReactorContextKey.entries(Context.root())).hasSize(1);
+        } finally {
+            operator.resetOnEachOperator();
+        }
+    }
+
+}
