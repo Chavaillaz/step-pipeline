@@ -1,0 +1,309 @@
+package com.chavaillaz.pipeline.mutiny;
+
+import static com.chavaillaz.pipeline.StepOutcome.CANCELLED;
+import static com.chavaillaz.pipeline.StepOutcome.FAILED;
+import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
+import static com.chavaillaz.pipeline.StepOutcome.REJECTED;
+import static com.chavaillaz.pipeline.StepOutcome.SKIPPED;
+import static com.chavaillaz.pipeline.StepOutcome.SUCCEEDED;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.assertj.core.api.Assertions.tuple;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import io.smallrye.mutiny.Multi;
+import io.smallrye.mutiny.Uni;
+import io.smallrye.mutiny.helpers.test.UniAssertSubscriber;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+
+import com.chavaillaz.pipeline.ManualTicker;
+import com.chavaillaz.pipeline.Outcome;
+import com.chavaillaz.pipeline.PipelineOptions;
+import com.chavaillaz.pipeline.PipelineResult;
+import com.chavaillaz.pipeline.RecordingWriter;
+import com.chavaillaz.pipeline.RejectedException;
+import com.chavaillaz.pipeline.RejectionPolicy;
+import com.chavaillaz.pipeline.RunReport;
+import com.chavaillaz.pipeline.StepContext;
+
+@DisplayName("Mutiny pipeline")
+class MutinyPipelineTest {
+
+    final ManualTicker ticker = new ManualTicker();
+    final RecordingWriter writer = new RecordingWriter();
+    final PipelineOptions options = writer.options(ticker);
+
+    final MutinyPipeline<String, Integer> intake = MutinyPipeline.<String>builder("intake")
+            .options(options)
+            .map("parse", Integer::parseInt)
+            .check("positive", value -> value > 0, "must be positive")
+            .flatMap("double", value -> Uni.createFrom().item(value * 2))
+            .step("persist", value -> Uni.createFrom().voidItem())
+            .build();
+
+    static List<Object> outcomes(RunReport report) {
+        return report.steps().stream()
+                .map(step -> (Object) tuple(step.name(), step.outcome()))
+                .toList();
+    }
+
+    static <T> UniAssertSubscriber<T> subscribe(Uni<T> uni) {
+        return uni.subscribe().withSubscriber(UniAssertSubscriber.create());
+    }
+
+    @Nested
+    @DisplayName("Declared steps")
+    class Declared {
+
+        @Test
+        @DisplayName("Emits the value the steps produced")
+        void emitsValue() {
+            subscribe(intake.run("21")).awaitItem().assertItem(42);
+
+            assertThat(intake.name()).isEqualTo("intake");
+            assertThat(outcomes(writer.single())).containsExactly(tuple("parse", SUCCEEDED),
+                    tuple("positive", SUCCEEDED), tuple("double", SUCCEEDED), tuple("persist", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Fails with a rejection naming the step of a check that does not hold")
+        void rejectsCheck() {
+            subscribe(intake.run("-1")).awaitFailure()
+                    .assertFailedWith(RejectedException.class, "intake rejected by positive: must be positive");
+
+            assertThat(outcomes(writer.single())).containsExactly(tuple("parse", SUCCEEDED),
+                    tuple("positive", REJECTED), tuple("double", NOT_RUN), tuple("persist", NOT_RUN));
+        }
+
+        @Test
+        @DisplayName("Emits how each run ended without failing, a stream going on after a rejection")
+        void evaluatesStream() {
+            List<Outcome> outcomes = Multi.createFrom().items("1", "-1", "x", "2")
+                    .onItem().transformToUniAndConcatenate(intake::evaluate)
+                    .map(PipelineResult::outcome)
+                    .collect().asList()
+                    .await().indefinitely();
+
+            assertThat(outcomes).containsExactly(Outcome.SUCCEEDED, Outcome.REJECTED, Outcome.FAILED,
+                    Outcome.SUCCEEDED);
+        }
+
+        @Test
+        @DisplayName("Fails with the exception a step failed with, unchanged, even checked")
+        void failsUnchanged() {
+            IOException thrown = new IOException("Disk full");
+            MutinyPipeline<String, String> pipeline = MutinyPipeline.<String>builder("io")
+                    .options(options)
+                    .flatMap("write", value -> Uni.createFrom().<String>failure(thrown))
+                    .build();
+
+            subscribe(pipeline.run("id")).awaitFailure(error -> assertThat(error).isSameAs(thrown));
+            assertThat(outcomes(writer.single())).containsExactly(tuple("write", FAILED));
+        }
+
+        @Test
+        @DisplayName("Awaits the item of a step, the value passing on unchanged, and skips one whose condition fails")
+        void awaitsAndSkips() {
+            AtomicBoolean saved = new AtomicBoolean();
+            MutinyPipeline<Integer, Integer> pipeline = MutinyPipeline.<Integer>builder("save")
+                    .options(options)
+                    .step("save", value -> Uni.createFrom().item(() -> {
+                        saved.set(true);
+                        return "saved";
+                    }))
+                    .step("alert", value -> Uni.createFrom().voidItem()).when(value -> value > 100)
+                    .build();
+
+            subscribe(pipeline.run(5)).awaitItem().assertItem(5);
+            assertThat(saved).isTrue();
+            assertThat(outcomes(writer.single())).containsExactly(tuple("save", SUCCEEDED), tuple("alert", SKIPPED));
+        }
+
+        @Test
+        @DisplayName("Writes the summary of a cancelled run, naming the step it was running")
+        void summarizesCancellation() {
+            MutinyPipeline<String, String> pipeline = MutinyPipeline.<String>builder("slow")
+                    .options(options)
+                    .flatMap("wait", value -> Uni.createFrom().<String>nothing())
+                    .build();
+
+            subscribe(pipeline.run("value")).awaitSubscription().cancel();
+
+            RunReport report = writer.single();
+            assertThat(report.outcome()).isEqualTo(Outcome.CANCELLED);
+            assertThat(outcomes(report)).containsExactly(tuple("wait", CANCELLED));
+        }
+
+        @Test
+        @DisplayName("Runs the rules following a rejection when the pipeline continues after one")
+        void continuesRules() {
+            MutinyPipeline<Integer, Integer> pipeline = MutinyPipeline.<Integer>builder("rules")
+                    .options(options)
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .check("positive", value -> value > 0, value -> value + " is not positive")
+                    .rules(List.of(2, 3), divisor -> "divisible by " + divisor, (divisor, value) ->
+                            value % divisor == 0
+                                    ? Uni.createFrom().voidItem()
+                                    : Uni.createFrom().failure(new RejectedException("not " + divisor)))
+                    .rule("contextual", value -> Uni.createFrom().voidItem())
+                    .step("persist", value -> Uni.createFrom().voidItem())
+                    .build();
+
+            PipelineResult<Integer> result = pipeline.evaluate(-3).await().indefinitely();
+
+            assertThat(result).isInstanceOf(PipelineResult.Rejected.class);
+            assertThat(outcomes(result.report())).containsExactly(tuple("positive", REJECTED),
+                    tuple("divisible by 2", REJECTED), tuple("divisible by 3", SUCCEEDED),
+                    tuple("contextual", SUCCEEDED), tuple("persist", NOT_RUN));
+            assertThat(result.report().reason()).isEqualTo("-3 is not positive; not 2");
+        }
+
+        @Test
+        @DisplayName("Records the attributes given from the callbacks of a publisher to the context its function captured")
+        void recordsAttributes() {
+            MutinyPipeline<String, String> pipeline = MutinyPipeline.<String>builder("attributes")
+                    .options(options)
+                    .flatMap("lookup", value -> {
+                        StepContext step = StepContext.current();
+                        return Uni.createFrom().item(value).invoke(found -> step.attribute("customer", found));
+                    })
+                    .map("upper", value -> value.toUpperCase(Locale.ROOT))
+                    .build();
+
+            subscribe(pipeline.run("c-42")).awaitItem().assertItem("C-42");
+            assertThat(writer.single().steps().getFirst().attributes()).containsEntry("customer", "c-42");
+        }
+
+        @Test
+        @DisplayName("Fails the step whose condition throws, and goes on past a rule whose condition rejects")
+        void failsCondition() {
+            MutinyPipeline<Integer, Integer> failing = MutinyPipeline.<Integer>builder("conditions")
+                    .options(options)
+                    .step("alert", value -> Uni.createFrom().voidItem())
+                    .when(value -> {
+                        throw new IllegalStateException("No threshold");
+                    })
+                    .build();
+            MutinyPipeline<Integer, Integer> rejecting = MutinyPipeline.<Integer>builder("rejecting")
+                    .options(options)
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .rule("known", value -> Uni.createFrom().voidItem())
+                    .when(value -> {
+                        throw new RejectedException("unknown");
+                    })
+                    .check("positive", value -> value > 0, "must be positive")
+                    .build();
+
+            subscribe(failing.run(5)).awaitFailure().assertFailedWith(IllegalStateException.class, "No threshold");
+            assertThat(outcomes(writer.reports().getFirst())).containsExactly(tuple("alert", FAILED));
+            assertThat(outcomes(rejecting.evaluate(5).await().indefinitely().report()))
+                    .containsExactly(tuple("known", REJECTED), tuple("positive", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Refuses a condition on a step producing the value of the next ones")
+        void refusesConditionOnMap() {
+            MutinyPipeline.Builder<String, Integer> builder = MutinyPipeline.<String>builder("map")
+                    .map("parse", Integer::parseInt);
+
+            assertThatIllegalStateException().isThrownBy(() -> builder.when(value -> true));
+        }
+
+    }
+
+    @Nested
+    @DisplayName("Body")
+    class Body {
+
+        @Test
+        @DisplayName("Records the steps of the chain the body builds")
+        void recordsSteps() {
+            MutinyPipeline<String, Integer> pipeline = MutinyPipeline.<String>builder("body")
+                    .options(options)
+                    .body((input, run) -> Uni.createFrom().item(() -> Integer.parseInt(input))
+                            .plug(run.step("parse"))
+                            .chain(value -> Uni.createFrom().item(value * 2).plug(run.step("double"))));
+
+            subscribe(pipeline.run("21")).awaitItem().assertItem(42);
+            assertThat(outcomes(writer.single())).containsExactly(tuple("parse", SUCCEEDED), tuple("double", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Records what a step gives its context, the key, the skipped steps and the run's values")
+        void recordsDetails() {
+            MutinyPipeline<String, String> pipeline = MutinyPipeline.<String>builder("details")
+                    .options(options)
+                    .body((input, run) -> {
+                        assertThat(run.pipeline()).isEqualTo("details");
+                        run.key(input);
+                        run.attribute("source", "queue").note("received");
+                        run.skip("alert");
+                        return run.step("lookup", step -> Uni.createFrom().item("C-42")
+                                .invoke(customer -> step.attribute("customer", customer)));
+                    });
+
+            subscribe(pipeline.run("K-1")).awaitItem().assertItem("C-42");
+            RunReport report = writer.single();
+            assertThat(report.key()).isEqualTo("K-1");
+            assertThat(report.attributes()).containsEntry("source", "queue");
+            assertThat(outcomes(report)).containsExactly(tuple("alert", SKIPPED), tuple("lookup", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Rejects with a check, and goes on through the rules when the pipeline continues")
+        void checksAndContinues() {
+            MutinyPipeline<Integer, Integer> stopping = MutinyPipeline.<Integer>builder("stopping")
+                    .options(options)
+                    .body((input, run) -> run.check("positive", () -> input > 0, "must be positive")
+                            .chain(() -> Uni.createFrom().item(input).plug(run.step("persist"))));
+            MutinyPipeline<Integer, Integer> continuing = MutinyPipeline.<Integer>builder("continuing")
+                    .options(options)
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .body((input, run) -> run.check("positive", () -> input > 0, "must be positive")
+                            .chain(() -> Uni.createFrom().<Integer>failure(new RejectedException("must be even"))
+                                    .plug(run.rule("even")))
+                            .chain(() -> run.rule("odd", step -> Uni.createFrom().item(input)))
+                            .chain(() -> Uni.createFrom().item(input).plug(run.step("persist"))));
+
+            subscribe(stopping.run(-1)).awaitFailure().assertFailedWith(RejectedException.class);
+            subscribe(continuing.run(-1)).awaitFailure().assertFailedWith(RejectedException.class);
+
+            assertThat(outcomes(writer.reports().get(0))).containsExactly(tuple("positive", REJECTED));
+            assertThat(outcomes(writer.reports().get(1))).containsExactly(tuple("positive", REJECTED),
+                    tuple("even", REJECTED), tuple("odd", SUCCEEDED), tuple("persist", NOT_RUN));
+        }
+
+        @Test
+        @DisplayName("Emits whether a check holds")
+        void emitsCheck() {
+            MutinyPipeline<Integer, Boolean> pipeline = MutinyPipeline.<Integer>builder("check")
+                    .options(options)
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .body((input, run) -> run.check("positive", () -> input > 0, "must be positive"));
+
+            subscribe(pipeline.run(1)).awaitItem().assertItem(true);
+            assertThat(pipeline.evaluate(-1).await().indefinitely().outcome()).isEqualTo(Outcome.REJECTED);
+        }
+
+        @Test
+        @DisplayName("Fails a run whose body throws while building its chain")
+        void failsBuilding() {
+            MutinyPipeline<String, String> pipeline = MutinyPipeline.<String>builder("broken")
+                    .options(options)
+                    .body((input, run) -> {
+                        throw new IllegalStateException("No chain");
+                    });
+
+            subscribe(pipeline.run("value")).awaitFailure().assertFailedWith(IllegalStateException.class, "No chain");
+            assertThat(writer.single().outcome()).isEqualTo(Outcome.FAILED);
+        }
+
+    }
+
+}

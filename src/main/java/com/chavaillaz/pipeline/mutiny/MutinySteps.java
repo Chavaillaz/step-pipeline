@@ -1,0 +1,79 @@
+package com.chavaillaz.pipeline.mutiny;
+
+import static java.util.Objects.requireNonNull;
+
+import io.smallrye.mutiny.Uni;
+import org.jspecify.annotations.Nullable;
+
+import com.chavaillaz.pipeline.StepOutcome;
+import com.chavaillaz.pipeline.internal.Guard;
+import com.chavaillaz.pipeline.internal.RunJournal;
+import com.chavaillaz.pipeline.internal.StepKind;
+import com.chavaillaz.pipeline.internal.StepRecord;
+import com.chavaillaz.pipeline.observer.ObservationScope;
+
+/**
+ * Records the steps of a Mutiny run.
+ */
+final class MutinySteps {
+
+    private MutinySteps() {
+    }
+
+    /**
+     * Records a step at each subscription: started then, current while its publisher is built, and ended by its
+     * first terminal event.
+     *
+     * @param journal The journal of the run
+     * @param name    The name of the step
+     * @param kind    What the step does
+     * @param factory The function building the publisher of the step
+     * @param <T>     The type of the item of the step
+     * @return The publisher of the step
+     */
+    static <T extends @Nullable Object> Uni<T> record(RunJournal journal, String name, StepKind kind,
+                                                      Factory<T> factory) {
+        return Uni.createFrom().deferred(() -> {
+            if (!journal.mayStart(kind)) {
+                journal.notRun(name);
+                return Uni.createFrom().failure(journal.stop(null));
+            }
+            StepRecord record = journal.startStep(name, kind);
+            Uni<T> built;
+            ObservationScope scope = record.enter();
+            try {
+                built = requireNonNull(factory.create(record), "The step " + name + " gave no publisher");
+            } catch (Throwable error) {
+                Guard.rethrowFatal(error);
+                built = Uni.createFrom().failure(error);
+            } finally {
+                scope.close();
+            }
+            return built
+                    .onTermination().invoke((item, failure, cancelled) -> {
+                        if (Boolean.TRUE.equals(cancelled)) {
+                            record.cancel();
+                        } else if (failure != null) {
+                            record.end(failure);
+                        } else {
+                            record.succeed();
+                        }
+                    })
+                    .onFailure(error -> record.outcome() == StepOutcome.REJECTED && record.continuesRun())
+                    .recoverWithNull();
+        });
+    }
+
+    /**
+     * Builds the publisher of a step, given its record.
+     *
+     * @param <T> The type of the item of the step
+     */
+    @FunctionalInterface
+    interface Factory<T extends @Nullable Object> {
+
+        Uni<T> create(StepRecord record) throws Exception;
+
+    }
+
+}

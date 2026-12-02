@@ -98,6 +98,12 @@
             <artifactId>reactor-core</artifactId>
             <optional>true</optional>
         </dependency>
+        <dependency>
+            <groupId>io.smallrye.reactive</groupId>
+            <artifactId>mutiny</artifactId>
+            <version>3.3.2</version>
+            <optional>true</optional>
+        </dependency>
 
         <!-- Testing -->
         <dependency>
