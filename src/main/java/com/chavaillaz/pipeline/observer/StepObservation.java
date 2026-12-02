@@ -1,0 +1,37 @@
+package com.chavaillaz.pipeline.observer;
+
+import java.util.Map;
+
+import com.chavaillaz.pipeline.StepResult;
+
+/**
+ * The observation of a step.
+ */
+public interface StepObservation {
+
+    /**
+     * Makes the step current on this thread, such as its span: a synchronous step runs within it, and a reactive
+     * one while its function is called and its publisher subscribed.
+     *
+     * @return The scope to close on this same thread
+     */
+    ObservationScope makeCurrent();
+
+    /**
+     * Gives the entries a Reactor pipeline writes into the context its step subscribes with, for the
+     * instrumentation reading the current observation there rather than on the thread.
+     *
+     * @return The entries, none by default
+     */
+    default Map<Object, Object> contextEntries() {
+        return Map.of();
+    }
+
+    /**
+     * Ends the observation, once the step ended.
+     *
+     * @param result How the step ended
+     */
+    void end(StepResult result);
+
+}

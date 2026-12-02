@@ -1,0 +1,357 @@
+package com.chavaillaz.pipeline.summary;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.config.Configurator;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+
+import com.chavaillaz.pipeline.LogCapture;
+import com.chavaillaz.pipeline.ManualTicker;
+import com.chavaillaz.pipeline.Outcome;
+import com.chavaillaz.pipeline.Pipeline;
+import com.chavaillaz.pipeline.PipelineOptions;
+import com.chavaillaz.pipeline.RejectedException;
+import com.chavaillaz.pipeline.StepContext;
+
+@DisplayName("Summary")
+class SummaryTest {
+
+    static final String LOGGER = "com.chavaillaz.pipeline.order-intake";
+
+    @RegisterExtension
+    final LogCapture logs = new LogCapture();
+
+    final ManualTicker ticker = new ManualTicker();
+
+    Pipeline<String, Integer> intake(PipelineOptions options) {
+        return Pipeline.<String>builder("order-intake")
+                .options(options.toBuilder().ticker(ticker).build())
+                .key(value -> "ORD-" + value)
+                .map("parse", value -> {
+                    ticker.advanceMillis(2);
+                    return Integer.parseInt(value);
+                })
+                .check("validate", amount -> {
+                    ticker.advanceMillis(0.1);
+                    return amount > 0;
+                }, "amount must be positive")
+                .map("enrich", amount -> {
+                    ticker.advanceMillis(31);
+                    StepContext.current().attribute("customer", "C-42");
+                    return amount;
+                })
+                .step("persist", amount -> ticker.advanceMillis(14))
+                .build();
+    }
+
+    @Nested
+    @DisplayName("On one line")
+    class Line {
+
+        final Pipeline<String, Integer> pipeline = intake(PipelineOptions.defaults());
+
+        @Test
+        @DisplayName("Lists each step of a run that succeeded, with its duration and attributes, at INFO")
+        void succeeded() {
+            pipeline.run("4711");
+
+            LogEvent event = logs.single(LOGGER);
+            assertThat(event.getLevel()).isEqualTo(Level.INFO);
+            assertThat(event.getThrown()).isNull();
+            assertThat(event.getMessage().getFormattedMessage()).isEqualTo("order-intake [ORD-4711] succeeded in 47 ms: "
+                    + "✔ parse 2.0 ms, ✔ validate 0.1 ms, ✔ enrich 31 ms (customer=C-42), ✔ persist 14 ms");
+        }
+
+        @Test
+        @DisplayName("Names the step that rejected a run and its reason, and the steps it never reached, at WARN")
+        void rejected() {
+            assertThatThrownBy(() -> pipeline.run("-5")).isInstanceOf(RejectedException.class);
+
+            LogEvent event = logs.single(LOGGER);
+            assertThat(event.getLevel()).isEqualTo(Level.WARN);
+            assertThat(event.getThrown()).isNull();
+            assertThat(event.getMessage().getFormattedMessage()).isEqualTo("order-intake [ORD--5] rejected by validate "
+                    + "in 2.1 ms: ✔ parse 2.0 ms, ✘ validate 0.1 ms (amount must be positive), · enrich, · persist");
+        }
+
+        @Test
+        @DisplayName("Names the step a run failed at, with the exception in the same event, at ERROR")
+        void failed() {
+            assertThatThrownBy(() -> pipeline.run("abc")).isInstanceOf(NumberFormatException.class);
+
+            LogEvent event = logs.single(LOGGER);
+            assertThat(event.getLevel()).isEqualTo(Level.ERROR);
+            assertThat(event.getThrown()).isInstanceOf(NumberFormatException.class);
+            assertThat(event.getMessage().getFormattedMessage()).isEqualTo("order-intake [ORD-abc] failed at parse in "
+                    + "2.0 ms: ⚠ parse 2.0 ms (NumberFormatException: For input string: \"abc\"), "
+                    + "· validate, · enrich, · persist");
+        }
+
+    }
+
+    @Nested
+    @DisplayName("Layout")
+    class Layout {
+
+        @Test
+        @DisplayName("Lays each step on a line of its own in columns as a table")
+        void table() {
+            Pipeline<String, Integer> pipeline = intake(PipelineOptions.builder().format(SummaryFormat.TABLE).build());
+
+            pipeline.evaluate("-5");
+
+            assertThat(logs.message(LOGGER)).isEqualTo("""
+                    order-intake [ORD--5] rejected by validate in 2.1 ms
+                      ✔ parse     2.0 ms
+                      ✘ validate  0.1 ms  amount must be positive
+                      · enrich
+                      · persist""");
+        }
+
+        @Test
+        @DisplayName("Counts the consecutive steps with nothing to show when collapsing them")
+        void collapses() {
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("collapsed")
+                    .options(PipelineOptions.builder().ticker(ticker).collapseSteps(true).build())
+                    .step("a", value -> ticker.advanceMillis(1))
+                    .step("b", value -> ticker.advanceMillis(1))
+                    .step("c", value -> ticker.advanceMillis(1))
+                    .check("d", value -> false, "nope")
+                    .step("e", value -> {
+                    })
+                    .step("f", value -> {
+                    })
+                    .build();
+
+            pipeline.evaluate("value");
+
+            assertThat(logs.message("com.chavaillaz.pipeline.collapsed")).isEqualTo(
+                    "collapsed rejected by d in 3.0 ms: ✔ 3 steps 3.0 ms, ✘ d <0.1 ms (nope), · 2 steps");
+        }
+
+        @Test
+        @DisplayName("Marks the steps with the symbols of the options")
+        void symbols() {
+            Pipeline<String, Integer> pipeline = intake(PipelineOptions.builder().symbols(Symbols.ASCII).build());
+
+            pipeline.evaluate("-5");
+
+            assertThat(logs.message(LOGGER)).endsWith(
+                    "+ parse 2.0 ms, x validate 0.1 ms (amount must be positive), . enrich, . persist");
+        }
+
+        @Test
+        @DisplayName("Cuts a value longer than the options keep")
+        void truncates() {
+            Pipeline<String, Integer> pipeline = intake(PipelineOptions.builder().maxValueLength(10).build());
+
+            pipeline.evaluate("-5");
+
+            assertThat(logs.message(LOGGER)).contains("(amount mus...)");
+            assertThat(logs.fields(LOGGER)).containsEntry("pipeline.reason", "amount mus...");
+        }
+
+        @Test
+        @DisplayName("Shows the notes of the steps once the run did not succeed")
+        void showsNotes() {
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("noted")
+                    .options(PipelineOptions.builder().ticker(ticker).build())
+                    .step("lookup", value -> StepContext.current().note("cache {}", value))
+                    .check("validate", value -> !value.equals("miss"), "no")
+                    .build();
+
+            pipeline.evaluate("hit");
+            pipeline.evaluate("miss");
+
+            assertThat(logs.events("com.chavaillaz.pipeline.noted"))
+                    .extracting(event -> event.getMessage().getFormattedMessage())
+                    .containsExactly(
+                            "noted succeeded in <0.1 ms: ✔ lookup <0.1 ms, ✔ validate <0.1 ms",
+                            "noted rejected by validate in <0.1 ms: ✔ lookup <0.1 ms (cache miss), ✘ validate <0.1 ms (no)");
+        }
+
+        @Test
+        @DisplayName("Shows the values and remarks of the run itself, and a reason it ended with outside of its steps")
+        void showsRunDetails() {
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("outside")
+                    .options(PipelineOptions.builder().ticker(ticker).build())
+                    .body((input, run) -> {
+                        run.attribute("source", "queue").note("received {}", input);
+                        run.step("first", () -> input);
+                        throw new IllegalStateException("Between steps");
+                    });
+
+            pipeline.evaluate("value");
+
+            assertThat(logs.message("com.chavaillaz.pipeline.outside")).isEqualTo("outside failed in <0.1 ms "
+                    + "(IllegalStateException: Between steps; source=queue; received value): ✔ first <0.1 ms");
+        }
+
+        @Test
+        @DisplayName("Writes a value whose text cannot be given as the exception giving it failed with")
+        void writesFailingValue() {
+            Object failing = new Object() {
+                @Override
+                public String toString() {
+                    throw new IllegalStateException("No text");
+                }
+            };
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("failing-value")
+                    .options(PipelineOptions.builder().ticker(ticker).build())
+                    .step("lookup", value -> StepContext.current().attribute("broken", failing))
+                    .build();
+
+            pipeline.run("value");
+
+            assertThat(logs.message("com.chavaillaz.pipeline.failing-value"))
+                    .contains("(broken=<IllegalStateException: No text>)");
+        }
+
+    }
+
+    @Nested
+    @DisplayName("Fields")
+    class Fields {
+
+        @Test
+        @DisplayName("Puts the fields of the run in MDC for the summary event only")
+        void putsFields() {
+            intake(PipelineOptions.defaults()).evaluate("-5");
+
+            assertThat(logs.fields(LOGGER))
+                    .containsEntry("pipeline.name", "order-intake")
+                    .containsEntry("pipeline.key", "ORD--5")
+                    .containsEntry("pipeline.outcome", "REJECTED")
+                    .containsEntry("pipeline.duration", "2")
+                    .containsEntry("pipeline.step", "validate")
+                    .containsEntry("pipeline.reason", "amount must be positive");
+            assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
+        }
+
+        @Test
+        @DisplayName("Puts the attributes of the steps in MDC, the fields of the run winning over the same name")
+        void putsAttributes() {
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("attributes")
+                    .options(PipelineOptions.builder().fieldPrefix("p_").build())
+                    .step("lookup", value -> StepContext.current().attribute("customer", "C-42").attribute("outcome", "mine"))
+                    .build();
+
+            pipeline.run("value");
+
+            assertThat(logs.fields("com.chavaillaz.pipeline.attributes"))
+                    .containsEntry("p_customer", "C-42")
+                    .containsEntry("p_outcome", "SUCCEEDED")
+                    .doesNotContainKey("p_step")
+                    .doesNotContainKey("p_reason");
+        }
+
+        @Test
+        @DisplayName("Puts the name, key and step in MDC while a step runs, for the lines it logs")
+        void putsFieldsDuringStep() {
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("logging")
+                    .key(value -> value)
+                    .step("log", value -> LoggerFactory.getLogger("test.step").info("Working on {}", value))
+                    .build();
+
+            pipeline.run("K-1");
+
+            assertThat(logs.fields("test.step"))
+                    .containsEntry("pipeline.name", "logging")
+                    .containsEntry("pipeline.key", "K-1")
+                    .containsEntry("pipeline.step", "log");
+            assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
+        }
+
+    }
+
+    @Nested
+    @DisplayName("Writing")
+    class Writing {
+
+        @Test
+        @DisplayName("Logs at the level the options give the outcome")
+        void usesLevel() {
+            intake(PipelineOptions.builder().level(Outcome.SUCCEEDED, org.slf4j.event.Level.DEBUG).build())
+                    .run("1");
+
+            assertThat(logs.single(LOGGER).getLevel()).isEqualTo(Level.DEBUG);
+        }
+
+        @Test
+        @DisplayName("Formats nothing when the level of the summary is off")
+        void formatsNothingWhenOff() {
+            AtomicInteger formatted = new AtomicInteger();
+            Object counted = new Object() {
+                @Override
+                public String toString() {
+                    return "formatted " + formatted.incrementAndGet();
+                }
+            };
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("quiet")
+                    .step("count", value -> StepContext.current().attribute("counted", counted))
+                    .build();
+            Configurator.setLevel("com.chavaillaz.pipeline.quiet", Level.WARN);
+            try {
+                pipeline.run("value");
+            } finally {
+                Configurator.setLevel("com.chavaillaz.pipeline.quiet", Level.TRACE);
+            }
+
+            assertThat(logs.events("com.chavaillaz.pipeline.quiet")).isEmpty();
+            assertThat(formatted).hasValue(0);
+        }
+
+        @Test
+        @DisplayName("Logs through the logger given to the builder")
+        void usesLogger() {
+            Pipeline.<String>builder("custom")
+                    .logger(LoggerFactory.getLogger("custom.logger"))
+                    .build()
+                    .run("value");
+
+            assertThat(logs.message("custom.logger")).startsWith("custom succeeded in ");
+        }
+
+        @Test
+        @DisplayName("Writes through the writer of the options rather than logging")
+        void usesWriter() {
+            StringBuilder written = new StringBuilder();
+            Pipeline.<String>builder("written")
+                    .options(PipelineOptions.builder().summaryWriter(report -> written.append(report.outcome())).build())
+                    .build()
+                    .run("value");
+
+            assertThat(written).hasToString("SUCCEEDED");
+            assertThat(logs.events("com.chavaillaz.pipeline.written")).isEmpty();
+        }
+
+        @Test
+        @DisplayName("Fails no run when its writer fails, logging why")
+        void survivesWriter() {
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("broken")
+                    .options(PipelineOptions.builder().summaryWriter(report -> {
+                        throw new IllegalStateException("Writer down");
+                    }).build())
+                    .build();
+
+            assertThat(pipeline.run("value")).isEqualTo("value");
+            LogEvent warning = logs.single("com.chavaillaz.pipeline.internal.Guard");
+            assertThat(warning.getLevel()).isEqualTo(Level.WARN);
+            assertThat(warning.getMessage().getFormattedMessage())
+                    .isEqualTo("Could not write the summary of a run of broken");
+            assertThat(warning.getThrown()).hasMessage("Writer down");
+        }
+
+    }
+
+}
