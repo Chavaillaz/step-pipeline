@@ -48,6 +48,9 @@ import com.chavaillaz.pipeline.observer.StepStart;
  * In a Reactor pipeline, the span of a step is current while its publisher is built and subscribed, and written into
  * the context of the subscription for the Reactor instrumentation of OpenTelemetry, when the application has it.
  */
+// The module requires OpenTelemetry statically, not transitively, so that an application not using it needs it at
+// no point: one using this type requires OpenTelemetry itself
+@SuppressWarnings("exports")
 public final class OpenTelemetryObserver implements PipelineObserver {
 
     /**

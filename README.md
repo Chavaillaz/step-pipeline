@@ -46,8 +46,8 @@ Reactor, Mutiny, OpenTelemetry and Micrometer are optional dependencies of the l
 depending on the ones it uses needs nothing more.
 
 On the module path, the library is the module `com.chavaillaz.pipeline`, which requires SLF4J and JSpecify
-transitively, and the integrations statically: the module of the application requires those it uses itself, such as
-`reactor.core`.
+transitively, and the integrations statically, so that an application needs none it does not use: its module
+requires those it uses itself, such as `reactor.core`.
 
 The API is annotated with [JSpecify](https://jspecify.dev): every package is `@NullMarked`, meaning every parameter,
 return value and field is non-null unless explicitly marked `@Nullable`, so static analysis tools can catch

@@ -34,6 +34,9 @@ import com.chavaillaz.pipeline.observer.StepStart;
  * automatic context propagation of Reactor ({@code Hooks.enableAutomaticContextPropagation()}) makes it current for
  * the instrumented calls of the step.
  */
+// The module requires Micrometer statically, not transitively, so that an application not using it needs it at
+// no point: one using this type requires Micrometer itself
+@SuppressWarnings("exports")
 public final class MicrometerObserver implements PipelineObserver {
 
     /**

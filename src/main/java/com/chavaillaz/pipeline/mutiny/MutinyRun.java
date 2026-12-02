@@ -18,6 +18,9 @@ import com.chavaillaz.pipeline.StepContext;
  * A step is timed from its subscription until it emits, fails or is cancelled, each subscription recording it anew,
  * such as a retry does.
  */
+// The module requires Mutiny statically, not transitively, so that an application not using it needs it at
+// no point: one using this type requires Mutiny itself
+@SuppressWarnings("exports")
 public interface MutinyRun {
 
     /**

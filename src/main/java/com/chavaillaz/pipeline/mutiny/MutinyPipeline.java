@@ -46,6 +46,9 @@ import com.chavaillaz.pipeline.observer.ObservationScope;
  * @param <I> The type of the input
  * @param <O> The type of the value produced
  */
+// The module requires Mutiny statically, not transitively, so that an application not using it needs it at
+// no point: one using this type requires Mutiny itself
+@SuppressWarnings("exports")
 public final class MutinyPipeline<I extends @Nullable Object, O extends @Nullable Object> {
 
     private final RunSettings<I> settings;

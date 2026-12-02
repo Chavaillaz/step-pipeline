@@ -50,6 +50,9 @@ import com.chavaillaz.pipeline.observer.ObservationScope;
  * @param <I> The type of the input
  * @param <O> The type of the value produced
  */
+// The module requires Reactor statically, not transitively, so that an application not using it needs it at
+// no point: one using this type requires Reactor itself
+@SuppressWarnings("exports")
 public final class ReactorPipeline<I, O> {
 
     private final RunSettings<I> settings;

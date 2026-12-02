@@ -12,23 +12,25 @@
  *     <li>{@link com.chavaillaz.pipeline.micrometer}: the observer giving observations of Micrometer</li>
  * </ul>
  * Reactor, Mutiny, OpenTelemetry and Micrometer are optional, the application bringing the ones it uses: they are
- * required statically, and transitively, the API exposing their types. Reactor, its Reactive Streams, OpenTelemetry and
- * Micrometer declare no module, only the names of their automatic modules: the warnings of javac against requiring such
- * modules, transitively too, are suppressed, these libraries offering no other module to require.
+ * required statically, and not transitively, so that an application needs none it does not use, even on the module
+ * path, where its module requires those it uses itself, their types being part of the API of the integrations.
+ * Reactor, its Reactive Streams, OpenTelemetry and Micrometer declare no module, only the names of their automatic
+ * modules: the warnings of javac against requiring such modules are suppressed, these libraries offering no other
+ * module to require.
  */
-@SuppressWarnings({"requires-automatic", "requires-transitive-automatic"})
+@SuppressWarnings("requires-automatic")
 module com.chavaillaz.pipeline {
 
     requires transitive org.jspecify;
     requires transitive org.slf4j;
 
-    requires static transitive io.opentelemetry.api;
-    requires static transitive io.opentelemetry.context;
-    requires static transitive io.smallrye.mutiny;
-    requires static transitive micrometer.commons;
-    requires static transitive micrometer.observation;
-    requires static transitive org.reactivestreams;
-    requires static transitive reactor.core;
+    requires static io.opentelemetry.api;
+    requires static io.opentelemetry.context;
+    requires static io.smallrye.mutiny;
+    requires static micrometer.commons;
+    requires static micrometer.observation;
+    requires static org.reactivestreams;
+    requires static reactor.core;
 
     exports com.chavaillaz.pipeline;
     exports com.chavaillaz.pipeline.micrometer;
