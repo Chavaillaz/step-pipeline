@@ -9,11 +9,12 @@
  *     <li>{@link com.chavaillaz.pipeline.observer}: what an observer of the runs implements</li>
  *     <li>{@link com.chavaillaz.pipeline.opentelemetry}: the observer giving spans and histograms through
  *     OpenTelemetry</li>
+ *     <li>{@link com.chavaillaz.pipeline.micrometer}: the observer giving observations of Micrometer</li>
  * </ul>
- * Reactor, Mutiny and OpenTelemetry are optional, the application bringing the ones it uses: they are required
- * statically, and transitively, the API exposing their types. Reactor, its Reactive Streams and OpenTelemetry declare
- * no module, only the names of their automatic modules: the warnings of javac against requiring such modules,
- * transitively too, are suppressed, these libraries offering no other module to require.
+ * Reactor, Mutiny, OpenTelemetry and Micrometer are optional, the application bringing the ones it uses: they are
+ * required statically, and transitively, the API exposing their types. Reactor, its Reactive Streams, OpenTelemetry and
+ * Micrometer declare no module, only the names of their automatic modules: the warnings of javac against requiring such
+ * modules, transitively too, are suppressed, these libraries offering no other module to require.
  */
 @SuppressWarnings({"requires-automatic", "requires-transitive-automatic"})
 module com.chavaillaz.pipeline {
@@ -24,10 +25,13 @@ module com.chavaillaz.pipeline {
     requires static transitive io.opentelemetry.api;
     requires static transitive io.opentelemetry.context;
     requires static transitive io.smallrye.mutiny;
+    requires static transitive micrometer.commons;
+    requires static transitive micrometer.observation;
     requires static transitive org.reactivestreams;
     requires static transitive reactor.core;
 
     exports com.chavaillaz.pipeline;
+    exports com.chavaillaz.pipeline.micrometer;
     exports com.chavaillaz.pipeline.mutiny;
     exports com.chavaillaz.pipeline.observer;
     exports com.chavaillaz.pipeline.opentelemetry;
