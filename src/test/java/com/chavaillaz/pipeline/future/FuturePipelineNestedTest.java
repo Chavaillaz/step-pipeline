@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
@@ -31,6 +32,11 @@ import com.chavaillaz.pipeline.RecordingWriter;
 import com.chavaillaz.pipeline.RejectedException;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepResult;
+import com.chavaillaz.pipeline.observer.ObservationScope;
+import com.chavaillaz.pipeline.observer.PipelineObserver;
+import com.chavaillaz.pipeline.observer.RunObservation;
+import com.chavaillaz.pipeline.observer.StepObservation;
+import com.chavaillaz.pipeline.observer.StepStart;
 
 @DisplayName("Future pipeline nesting another")
 class FuturePipelineNestedTest {
@@ -66,6 +72,45 @@ class FuturePipelineNestedTest {
     static Throwable failure(CompletableFuture<?> future) {
         Throwable thrown = catchThrowable(future::join);
         return thrown instanceof CompletionException completion ? completion.getCause() : thrown;
+    }
+
+    /**
+     * Cancels a run once a step of it started, as its caller would from another thread at that time.
+     */
+    static PipelineObserver cancellingAt(String name, AtomicReference<CompletableFuture<Integer>> running) {
+        return run -> new RunObservation() {
+
+            @Override
+            public StepObservation startStep(StepStart step) {
+                return new StepObservation() {
+
+                    @Override
+                    public ObservationScope makeCurrent() {
+                        if (step.name().equals(name)) {
+                            running.get().cancel(true);
+                        }
+                        return () -> {
+                        };
+                    }
+
+                    @Override
+                    public void end(StepResult result) {
+                    }
+
+                };
+            }
+
+            @Override
+            public ObservationScope makeCurrent() {
+                return () -> {
+                };
+            }
+
+            @Override
+            public void end(RunReport report) {
+            }
+
+        };
     }
 
     FuturePipeline<String, Integer> intake(FuturePipeline<Integer, Integer> nested) {
@@ -168,6 +213,34 @@ class FuturePipelineNestedTest {
                     tuple("parse", SUCCEEDED), tuple("validate", CANCELLED), tuple("persist", NOT_RUN));
             assertThat(outcomes(step(report, "validate").nested())).containsExactly(
                     tuple("lookup", CANCELLED), tuple("check", NOT_RUN));
+        }
+
+        @Test
+        @DisplayName("Cancels at once a nested run starting once its step is cancelled, none of its steps starting")
+        void cancelsLateRun() {
+            CompletableFuture<Integer> parsed = new CompletableFuture<>();
+            AtomicReference<CompletableFuture<Integer>> running = new AtomicReference<>();
+            AtomicBoolean checked = new AtomicBoolean();
+            FuturePipeline<Integer, Integer> nested = FuturePipeline.<Integer>builder("order-validation")
+                    .options(options)
+                    .step("check", amount -> {
+                        checked.set(true);
+                        return completedFuture(null);
+                    })
+                    .build();
+            FuturePipeline<String, Integer> intake = FuturePipeline.<String>builder("order-intake")
+                    .options(options.toBuilder().observer(cancellingAt("validate", running)).build())
+                    .flatMap("parse", value -> parsed)
+                    .pipeline("validate", nested)
+                    .build();
+
+            running.set(intake.run("4"));
+            parsed.complete(4);
+
+            assertThat(checked).isFalse();
+            assertThat(running.get()).isCancelled();
+            assertThat(outcomes(writer.single())).containsExactly(
+                    tuple("parse", SUCCEEDED), tuple("validate", CANCELLED));
         }
 
     }

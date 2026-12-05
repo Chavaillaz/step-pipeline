@@ -74,8 +74,16 @@ public final class StepRecord implements StepContext {
         return path;
     }
 
+    /**
+     * Nests a run in the step, which reports it once ended: nested in a step that ended already, the run is cancelled.
+     *
+     * @param run The journal of the nested run
+     */
     void nest(RunJournal run) {
         nested = run;
+        if (result != null) {
+            run.cancel();
+        }
     }
 
     /**
@@ -230,6 +238,11 @@ public final class StepRecord implements StepContext {
             Duration duration = Duration.ofNanos(Math.max(0, journal.ticker() - start));
             ended = new StepResult(name, outcome, duration, reason, error, attributes, notes, report);
             result = ended;
+        }
+        RunJournal late = nested;
+        if (late != run && late != null) {
+            // A run nested while the step ended is missing from its report, and ends with it all the same
+            late.cancel();
         }
         // Outside of the lock of the step: the journal takes its own, held while it cancels the steps still running
         journal.stepEnded(ended);
