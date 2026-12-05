@@ -30,11 +30,11 @@ public record Note(String pattern, List<@Nullable Object> arguments) {
      * Creates a note from the arguments of a call.
      *
      * @param pattern   The message, with a {@code {}} placeholder for each argument
-     * @param arguments The values replacing the placeholders
+     * @param arguments The values replacing the placeholders, a {@code null} array being one {@code null} argument
      * @return The note
      */
-    public static Note of(String pattern, @Nullable Object... arguments) {
-        return new Note(pattern, Arrays.asList(arguments));
+    public static Note of(String pattern, @Nullable Object @Nullable ... arguments) {
+        return new Note(pattern, arguments != null ? Arrays.asList(arguments) : Collections.singletonList(null));
     }
 
     /**

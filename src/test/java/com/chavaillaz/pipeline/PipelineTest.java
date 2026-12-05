@@ -581,6 +581,21 @@ class PipelineTest {
         }
 
         @Test
+        @DisplayName("Takes a null array of note arguments for one null argument, rather than failing the step")
+        void notesNullArray() {
+            Object[] tags = null;
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("tags")
+                    .options(options)
+                    .step("tag", value -> StepContext.current().note("tags {}", tags))
+                    .build();
+
+            pipeline.run("value");
+
+            assertThat(writer.single().steps().getFirst().notes()).extracting(Note::message)
+                    .containsExactly("tags null");
+        }
+
+        @Test
         @DisplayName("Gives the step running on the thread to the code it calls")
         void givesCurrentStep() {
             Pipeline<String, String> pipeline = Pipeline.<String>builder("current")
