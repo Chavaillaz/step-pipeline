@@ -4,6 +4,7 @@ import static java.util.stream.Collectors.joining;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -18,9 +19,10 @@ import com.chavaillaz.pipeline.StepResult;
 import com.chavaillaz.pipeline.summary.SummaryFormat;
 
 /**
- * Writes the summary of a run as text:
+ * Writes the summary of a run as text, the steps of a run nested in a step within brackets after it:
  * <pre>
  * order-intake [ORD-4712] rejected by validate in 4.1 ms: ✔ parse 2.0 ms, ✘ validate 0.1 ms (amount must be positive), · persist
+ * order-intake [ORD-4713] rejected by checks/amount in 4.3 ms: ✔ parse 2.0 ms, ✘ checks 0.3 ms [✘ amount 0.1 ms (amount must be positive)], · persist
  * </pre>
  */
 public final class SummaryText {
@@ -54,7 +56,7 @@ public final class SummaryText {
         if (details != null) {
             text.append(" (").append(details).append(')');
         }
-        List<Item> items = items(report, options);
+        List<Item> items = items(report.steps(), shownNotes(report), options);
         if (items.isEmpty()) {
             return text.toString();
         }
@@ -78,10 +80,7 @@ public final class SummaryText {
         if (key != null) {
             text.append(" [").append(key).append(']');
         }
-        String steps = report.decidingSteps().stream()
-                .map(StepResult::name)
-                .distinct()
-                .collect(joining(", "));
+        String steps = String.join(", ", Results.decidingPaths(report));
         text.append(' ').append(switch (report.outcome()) {
             case SUCCEEDED -> "succeeded";
             case REJECTED -> steps.isEmpty() ? "rejected" : "rejected by " + steps;
@@ -95,18 +94,15 @@ public final class SummaryText {
         return report.outcome() != Outcome.SUCCEEDED;
     }
 
-    private static List<Item> items(RunReport report, PipelineOptions options) {
-        boolean notes = shownNotes(report);
-        List<Item> items = new ArrayList<>(report.steps().size());
-        List<StepResult> steps = report.steps();
+    private static List<Item> items(List<StepResult> steps, boolean notes, PipelineOptions options) {
+        List<Item> items = new ArrayList<>(steps.size());
         int index = 0;
         while (index < steps.size()) {
             StepResult step = steps.get(index);
-            String details = details(step, notes, options);
             int end = index + 1;
-            if (options.collapseSteps() && details == null && collapsible(step.outcome())) {
+            if (options.collapseSteps() && collapsible(step.outcome()) && plain(step, notes, options)) {
                 while (end < steps.size() && steps.get(end).outcome() == step.outcome()
-                        && details(steps.get(end), notes, options) == null) {
+                        && plain(steps.get(end), notes, options)) {
                     end++;
                 }
             }
@@ -115,13 +111,24 @@ public final class SummaryText {
                 Duration total = steps.subList(index, end).stream()
                         .map(StepResult::duration)
                         .reduce(Duration.ZERO, Duration::plus);
-                items.add(new Item(symbol, (end - index) + " steps", durationOf(step.outcome(), total), null));
+                items.add(new Item(symbol, (end - index) + " steps", durationOf(step.outcome(), total), null,
+                        List.of()));
             } else {
-                items.add(new Item(symbol, step.name(), durationOf(step.outcome(), step.duration()), details));
+                RunReport nested = step.nested();
+                List<Item> within = nested != null ? items(nested.steps(), notes, options) : List.of();
+                items.add(new Item(symbol, step.name(), durationOf(step.outcome(), step.duration()),
+                        details(step, notes, options), within));
             }
             index = end;
         }
         return items;
+    }
+
+    /**
+     * Tells whether a step shows nothing but how it ended, so that it can be counted with the steps next to it.
+     */
+    private static boolean plain(StepResult step, boolean notes, PipelineOptions options) {
+        return step.nested() == null && details(step, notes, options) == null;
     }
 
     private static boolean collapsible(StepOutcome outcome) {
@@ -133,7 +140,17 @@ public final class SummaryText {
     }
 
     private static @Nullable String details(StepResult step, boolean showNotes, PipelineOptions options) {
-        return details(step.reason(), step.attributes(), step.notes(), showNotes, options);
+        RunReport nested = step.nested();
+        if (nested == null) {
+            return details(step.reason(), step.attributes(), step.notes(), showNotes, options);
+        }
+        // The steps of the nested run show the reason it ended with, unless it ended outside of them
+        String reason = nested.decidingSteps().isEmpty() ? step.reason() : null;
+        Map<String, @Nullable Object> attributes = new LinkedHashMap<>(step.attributes());
+        attributes.putAll(nested.attributes());
+        List<Note> notes = new ArrayList<>(step.notes());
+        notes.addAll(nested.notes());
+        return details(reason, attributes, notes, showNotes, options);
     }
 
     private static @Nullable String details(@Nullable String reason, Map<String, @Nullable Object> attributes,
@@ -192,16 +209,24 @@ public final class SummaryText {
     }
 
     private static String table(StringBuilder text, List<Item> items) {
-        int labelWidth = items.stream().mapToInt(item -> item.label().length()).max().orElse(0);
-        int durationWidth = items.stream()
+        List<Row> rows = new ArrayList<>();
+        rows(items, "", rows);
+        int labelWidth = rows.stream()
+                .mapToInt(row -> row.indent().length() + row.item().label().length())
+                .max()
+                .orElse(0);
+        int durationWidth = rows.stream()
+                .map(Row::item)
                 .mapToInt(item -> item.duration() == null ? 0 : item.duration().length())
                 .max()
                 .orElse(0);
-        for (Item item : items) {
+        for (Row row : rows) {
+            Item item = row.item();
             StringBuilder line = new StringBuilder("  ")
+                    .append(row.indent())
                     .append(item.symbol())
                     .append(' ')
-                    .append(pad(item.label(), labelWidth, false));
+                    .append(pad(item.label(), labelWidth - row.indent().length(), false));
             if (durationWidth > 0) {
                 line.append("  ").append(pad(item.duration() == null ? "" : item.duration(), durationWidth, true));
             }
@@ -213,15 +238,26 @@ public final class SummaryText {
         return text.toString();
     }
 
+    /**
+     * Lists the items of a table, each followed by the items nested in it, indented.
+     */
+    private static void rows(List<Item> items, String indent, List<Row> rows) {
+        for (Item item : items) {
+            rows.add(new Row(indent, item));
+            rows(item.nested(), indent + "  ", rows);
+        }
+    }
+
     private static String pad(String value, int width, boolean left) {
         String spaces = " ".repeat(Math.max(0, width - value.length()));
         return left ? spaces + value : value + spaces;
     }
 
     /**
-     * A step, or consecutive steps counted together, as shown.
+     * A step, or consecutive steps counted together, as shown, with the steps of the run it nested.
      */
-    private record Item(String symbol, String label, @Nullable String duration, @Nullable String details) {
+    private record Item(String symbol, String label, @Nullable String duration, @Nullable String details,
+                        List<Item> nested) {
 
         String inline() {
             StringBuilder text = new StringBuilder(symbol).append(' ').append(label);
@@ -231,9 +267,18 @@ public final class SummaryText {
             if (details != null) {
                 text.append(" (").append(details).append(')');
             }
+            if (!nested.isEmpty()) {
+                text.append(" [").append(nested.stream().map(Item::inline).collect(joining(", "))).append(']');
+            }
             return text.toString();
         }
 
+    }
+
+    /**
+     * An item as a line of a table, indented as deep as it is nested.
+     */
+    private record Row(String indent, Item item) {
     }
 
 }

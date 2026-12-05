@@ -194,7 +194,7 @@ public final class StepRecord implements StepContext {
                 return;
             }
             Duration duration = Duration.ofNanos(Math.max(0, journal.ticker() - start));
-            ended = new StepResult(name, outcome, duration, reason, error, attributes, notes);
+            ended = new StepResult(name, outcome, duration, reason, error, attributes, notes, null);
             result = ended;
         }
         // Outside of the lock of the step: the journal takes its own, held while it cancels the steps still running

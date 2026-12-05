@@ -18,6 +18,7 @@ import org.jspecify.annotations.Nullable;
  * @param error      The exception it was rejected or failed with, if any
  * @param attributes The values it recorded, in the order it recorded them
  * @param notes      The remarks it made
+ * @param nested     What the pipeline it ran did, for a step running another pipeline
  */
 public record StepResult(
         String name,
@@ -26,7 +27,8 @@ public record StepResult(
         @Nullable String reason,
         @Nullable Throwable error,
         Map<String, @Nullable Object> attributes,
-        List<Note> notes) {
+        List<Note> notes,
+        @Nullable RunReport nested) {
 
     /**
      * Creates the result of a step, keeping copies of its attributes and notes.
@@ -44,7 +46,7 @@ public record StepResult(
      * @return The result, without duration, attributes or notes
      */
     public static StepResult of(String name, StepOutcome outcome) {
-        return new StepResult(name, outcome, Duration.ZERO, null, null, Map.of(), List.of());
+        return new StepResult(name, outcome, Duration.ZERO, null, null, Map.of(), List.of(), null);
     }
 
     /**

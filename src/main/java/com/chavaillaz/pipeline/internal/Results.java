@@ -105,6 +105,27 @@ public final class Results {
     }
 
     /**
+     * Gives the steps that decided how a run ended, each followed by the steps deciding how the run it nested ended:
+     * {@code validate/amount}.
+     *
+     * @param report What the run did
+     * @return The paths of the deciding steps, none when the run succeeded or ended outside of its steps
+     */
+    static List<String> decidingPaths(RunReport report) {
+        Set<String> paths = new LinkedHashSet<>();
+        for (StepResult step : report.decidingSteps()) {
+            RunReport nested = step.nested();
+            List<String> within = nested != null ? decidingPaths(nested) : List.of();
+            if (within.isEmpty()) {
+                paths.add(step.name());
+            } else {
+                within.forEach(path -> paths.add(step.name() + "/" + path));
+            }
+        }
+        return List.copyOf(paths);
+    }
+
+    /**
      * Joins the reasons of rejected steps, along with a reason of the run itself.
      *
      * @param rejections The rejected steps

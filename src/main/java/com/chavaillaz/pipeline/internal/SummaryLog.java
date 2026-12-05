@@ -1,8 +1,7 @@
 package com.chavaillaz.pipeline.internal;
 
-import static java.util.stream.Collectors.joining;
-
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.jspecify.annotations.Nullable;
@@ -66,8 +65,8 @@ final class SummaryLog {
     }
 
     /**
-     * Gives the fields of the summary event: the attributes of the run and of its steps, then the fields describing
-     * the run, which win over an attribute of the same name.
+     * Gives the fields of the summary event: the attributes of the run and of its steps, those of the runs nested in
+     * them included, then the fields describing the run, which win over an attribute of the same name.
      *
      * @param report  What the run did
      * @param options The prefix of the fields, and the length kept of their values
@@ -77,9 +76,7 @@ final class SummaryLog {
         String prefix = options.fieldPrefix();
         Map<String, String> fields = new LinkedHashMap<>();
         report.attributes().forEach((key, value) -> put(fields, prefix + key, value, options));
-        for (StepResult step : report.steps()) {
-            step.attributes().forEach((key, value) -> put(fields, prefix + key, value, options));
-        }
+        putAttributes(fields, report.steps(), options);
         fields.put(prefix + "name", report.pipeline());
         String key = report.key();
         if (key != null) {
@@ -90,10 +87,7 @@ final class SummaryLog {
         if (options.isSlow(report.duration())) {
             fields.put(prefix + "slow", "true");
         }
-        String steps = report.decidingSteps().stream()
-                .map(StepResult::name)
-                .distinct()
-                .collect(joining(","));
+        String steps = String.join(",", Results.decidingPaths(report));
         if (!steps.isEmpty()) {
             fields.put(prefix + "step", steps);
         }
@@ -102,6 +96,18 @@ final class SummaryLog {
             fields.put(prefix + "reason", SummaryText.truncate(reason, options));
         }
         return fields;
+    }
+
+    private static void putAttributes(Map<String, String> fields, List<StepResult> steps, PipelineOptions options) {
+        String prefix = options.fieldPrefix();
+        for (StepResult step : steps) {
+            step.attributes().forEach((key, value) -> put(fields, prefix + key, value, options));
+            RunReport nested = step.nested();
+            if (nested != null) {
+                nested.attributes().forEach((key, value) -> put(fields, prefix + key, value, options));
+                putAttributes(fields, nested.steps(), options);
+            }
+        }
     }
 
     private static void put(Map<String, String> fields, String name, @Nullable Object value,

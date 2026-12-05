@@ -15,12 +15,101 @@ import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepOutcome;
 import com.chavaillaz.pipeline.StepResult;
+import com.chavaillaz.pipeline.summary.SummaryFormat;
 
 @DisplayName("Summary text")
 class SummaryTextTest {
 
     static StepResult step(String name, StepOutcome outcome, long millis) {
-        return new StepResult(name, outcome, Duration.ofMillis(millis), null, null, Map.of(), List.of());
+        return new StepResult(name, outcome, Duration.ofMillis(millis), null, null, Map.of(), List.of(), null);
+    }
+
+    static StepResult rejected(String name, long millis, String reason) {
+        return new StepResult(name, StepOutcome.REJECTED, Duration.ofMillis(millis), reason, null, Map.of(),
+                List.of(), null);
+    }
+
+    static StepResult nesting(StepResult step, RunReport nested) {
+        return new StepResult(step.name(), step.outcome(), step.duration(), step.reason(), step.error(),
+                step.attributes(), step.notes(), nested);
+    }
+
+    static RunReport intake(RunReport validation) {
+        return new RunReport("order-intake", "ORD-1", Outcome.REJECTED, Duration.ofMillis(5),
+                List.of(step("parse", StepOutcome.SUCCEEDED, 2),
+                        nesting(rejected("validate", 3, "amount must be positive"), validation),
+                        StepResult.of("persist", StepOutcome.NOT_RUN)),
+                Map.of(), List.of(), "amount must be positive", null);
+    }
+
+    static RunReport validation() {
+        return new RunReport("order-validation", null, Outcome.REJECTED, Duration.ofMillis(3),
+                List.of(step("currency", StepOutcome.SUCCEEDED, 1), rejected("amount", 1, "amount must be positive"),
+                        StepResult.of("limit", StepOutcome.NOT_RUN)),
+                Map.of("rules", 3), List.of(), "amount must be positive", null);
+    }
+
+    @Test
+    @DisplayName("Writes the steps of a nested run within brackets after its step, naming the path deciding the run")
+    void nestsInline() {
+        assertThat(SummaryText.render(intake(validation()), PipelineOptions.defaults()))
+                .isEqualTo("order-intake [ORD-1] rejected by validate/amount in 5.0 ms: ✔ parse 2.0 ms, "
+                        + "✘ validate 3.0 ms (rules=3) [✔ currency 1.0 ms, ✘ amount 1.0 ms (amount must be positive), "
+                        + "· limit], · persist");
+    }
+
+    @Test
+    @DisplayName("Indents the steps of a nested run under its step in a table")
+    void nestsTable() {
+        PipelineOptions options = PipelineOptions.builder().format(SummaryFormat.TABLE).build();
+
+        assertThat(SummaryText.render(intake(validation()), options)).isEqualTo("""
+                order-intake [ORD-1] rejected by validate/amount in 5.0 ms
+                  ✔ parse       2.0 ms
+                  ✘ validate    3.0 ms  rules=3
+                    ✔ currency  1.0 ms
+                    ✘ amount    1.0 ms  amount must be positive
+                    · limit
+                  · persist""");
+    }
+
+    @Test
+    @DisplayName("Counts the steps of a nested run apart from the step running it when collapsing them")
+    void collapsesNested() {
+        RunReport checks = new RunReport("checks", null, Outcome.SUCCEEDED, Duration.ofMillis(3),
+                List.of(step("x", StepOutcome.SUCCEEDED, 1), step("y", StepOutcome.SUCCEEDED, 1),
+                        step("z", StepOutcome.SUCCEEDED, 1)),
+                Map.of(), List.of(), null, null);
+        RunReport report = new RunReport("collapsed", null, Outcome.SUCCEEDED, Duration.ofMillis(6),
+                List.of(step("a", StepOutcome.SUCCEEDED, 1), step("b", StepOutcome.SUCCEEDED, 1),
+                        nesting(step("checks", StepOutcome.SUCCEEDED, 3), checks), step("c", StepOutcome.SUCCEEDED, 1)),
+                Map.of(), List.of(), null, null);
+
+        assertThat(SummaryText.render(report, PipelineOptions.builder().collapseSteps(true).build()))
+                .isEqualTo("collapsed succeeded in 6.0 ms: ✔ 2 steps 2.0 ms, ✔ checks 3.0 ms [✔ 3 steps 3.0 ms], "
+                        + "✔ c 1.0 ms");
+    }
+
+    @Test
+    @DisplayName("Gives the reason of a nested run ended outside of its steps to the step running it")
+    void nestsReasonOutsideSteps() {
+        RunReport screening = new RunReport("screening", null, Outcome.REJECTED, Duration.ofMillis(1),
+                List.of(step("lookup", StepOutcome.SUCCEEDED, 1)), Map.of(), List.of(), "blocked customer", null);
+        RunReport report = new RunReport("intake", null, Outcome.REJECTED, Duration.ofMillis(1),
+                List.of(nesting(rejected("screen", 1, "blocked customer"), screening)),
+                Map.of(), List.of(), "blocked customer", null);
+
+        assertThat(SummaryText.render(report, PipelineOptions.defaults()))
+                .isEqualTo("intake rejected by screen in 1.0 ms: ✘ screen 1.0 ms (blocked customer) [✔ lookup 1.0 ms]");
+    }
+
+    @Test
+    @DisplayName("Puts the attributes of a nested run, and the path of the step deciding it, in the fields")
+    void nestsFields() {
+        assertThat(SummaryLog.fields(intake(validation()), PipelineOptions.defaults()))
+                .containsEntry("pipeline.rules", "3")
+                .containsEntry("pipeline.step", "validate/amount")
+                .containsEntry("pipeline.name", "order-intake");
     }
 
     @Test
