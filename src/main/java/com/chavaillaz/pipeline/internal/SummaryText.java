@@ -98,12 +98,11 @@ public final class SummaryText {
         int index = 0;
         while (index < steps.size()) {
             StepResult step = steps.get(index);
-            String details = details(step.reason(), step.attributes(), step.notes(), notes, options);
+            String details = details(step, notes, options);
             int end = index + 1;
             if (options.collapseSteps() && details == null && collapsible(step.outcome())) {
                 while (end < steps.size() && steps.get(end).outcome() == step.outcome()
-                        && details(steps.get(end).reason(), steps.get(end).attributes(), steps.get(end).notes(),
-                        notes, options) == null) {
+                        && details(steps.get(end), notes, options) == null) {
                     end++;
                 }
             }
@@ -127,6 +126,10 @@ public final class SummaryText {
 
     private static @Nullable String durationOf(StepOutcome outcome, Duration duration) {
         return outcome == StepOutcome.SKIPPED || outcome == StepOutcome.NOT_RUN ? null : Durations.format(duration);
+    }
+
+    private static @Nullable String details(StepResult step, boolean showNotes, PipelineOptions options) {
+        return details(step.reason(), step.attributes(), step.notes(), showNotes, options);
     }
 
     private static @Nullable String details(@Nullable String reason, Map<String, @Nullable Object> attributes,
