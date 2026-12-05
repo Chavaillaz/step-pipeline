@@ -45,8 +45,9 @@ import com.chavaillaz.pipeline.observer.StepStart;
  * the event {@code pipeline.rejected} with its reason, and leaves the status unset, so that the error rate of the
  * traces does not count it. The attributes the steps record are added to their spans.
  * <p>
- * In a Reactor pipeline, the span of a step is current while its publisher is built and subscribed, and written into
- * the context of the subscription for the Reactor instrumentation of OpenTelemetry, when the application has it.
+ * In a reactive pipeline, the span of a step is current while its publisher is built and subscribed. A Reactor
+ * pipeline also writes it into the context of the subscription, for the Reactor instrumentation of OpenTelemetry
+ * when the application has it.
  */
 // The module requires OpenTelemetry statically, not transitively, so that an application not using it needs it at
 // no point: one using this type requires OpenTelemetry itself

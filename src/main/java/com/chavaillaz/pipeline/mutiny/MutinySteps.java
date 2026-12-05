@@ -3,6 +3,9 @@ package com.chavaillaz.pipeline.mutiny;
 import static java.util.Objects.requireNonNull;
 
 import io.smallrye.mutiny.Uni;
+import io.smallrye.mutiny.infrastructure.Infrastructure;
+import io.smallrye.mutiny.operators.AbstractUni;
+import io.smallrye.mutiny.subscription.UniSubscriber;
 import org.jspecify.annotations.Nullable;
 
 import com.chavaillaz.pipeline.StepOutcome;
@@ -21,8 +24,8 @@ final class MutinySteps {
     }
 
     /**
-     * Records a step at each subscription: started then, current while its publisher is built, and ended by its
-     * first terminal event.
+     * Records a step at each subscription: started then, current while its publisher is built and subscribed, and
+     * ended by its first terminal event.
      *
      * @param journal The journal of the run
      * @param name    The name of the step
@@ -49,7 +52,7 @@ final class MutinySteps {
             } finally {
                 scope.close();
             }
-            return built
+            return currentWhileSubscribed(built, record)
                     .onTermination().invoke((item, failure, cancelled) -> {
                         if (Boolean.TRUE.equals(cancelled)) {
                             record.cancel();
@@ -61,6 +64,26 @@ final class MutinySteps {
                     })
                     .onFailure(error -> record.outcome() == StepOutcome.REJECTED && record.continuesRun())
                     .recoverWithNull();
+        });
+    }
+
+    /**
+     * Makes a step current while its publisher is subscribed, for the code the publisher runs then, such as the
+     * supplier of {@code Uni.createFrom().item(...)}.
+     */
+    private static <T extends @Nullable Object> Uni<T> currentWhileSubscribed(Uni<T> source, StepRecord record) {
+        return Infrastructure.onUniCreation(new AbstractUni<T>() {
+
+            @Override
+            public void subscribe(UniSubscriber<? super T> subscriber) {
+                ObservationScope subscription = record.enter();
+                try {
+                    AbstractUni.subscribe(source, subscriber);
+                } finally {
+                    subscription.close();
+                }
+            }
+
         });
     }
 

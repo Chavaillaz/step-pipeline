@@ -235,6 +235,20 @@ class MutinyPipelineTest {
         }
 
         @Test
+        @DisplayName("Makes a step current while its publisher is subscribed")
+        void currentWhileSubscribed() {
+            MutinyPipeline<String, String> pipeline = MutinyPipeline.<String>builder("subscribed")
+                    .options(options)
+                    .body((input, run) -> Uni.createFrom().item(() -> {
+                        StepContext.current().attribute("step", StepContext.current().name());
+                        return input;
+                    }).plug(run.step("lookup")));
+
+            subscribe(pipeline.run("C-42")).awaitItem().assertItem("C-42");
+            assertThat(writer.single().steps().getFirst().attributes()).containsEntry("step", "lookup");
+        }
+
+        @Test
         @DisplayName("Records what a step gives its context, the key, the skipped steps and the run's values")
         void recordsDetails() {
             MutinyPipeline<String, String> pipeline = MutinyPipeline.<String>builder("details")
