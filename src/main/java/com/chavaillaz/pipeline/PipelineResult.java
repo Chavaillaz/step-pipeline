@@ -108,13 +108,13 @@ public sealed interface PipelineResult<O extends @Nullable Object>
     record Failed<O extends @Nullable Object>(Throwable error, RunReport report) implements PipelineResult<O> {
 
         /**
-         * Gives the step the run failed at.
+         * Gives the step the run failed at, by its path: {@code validate/read} for a step of a nested run.
          *
-         * @return The name of the step, or {@code null} when the run failed outside of its steps
+         * @return The path of the step, or {@code null} when the run failed outside of its steps
          */
         public @Nullable String step() {
-            List<StepResult> deciding = report.decidingSteps();
-            return deciding.isEmpty() ? null : deciding.getFirst().name();
+            List<String> deciding = report.decidingPaths();
+            return deciding.isEmpty() ? null : deciding.getFirst();
         }
 
         @Override

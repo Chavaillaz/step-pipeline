@@ -5,6 +5,8 @@ import static com.chavaillaz.pipeline.StepOutcome.SUCCEEDED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
+import java.io.IOException;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -75,6 +77,25 @@ class RunReportTest {
     void givesDecidingPaths() {
         assertThat(intake.evaluate("-5").report().decidingPaths()).containsExactly("validate/amount");
         assertThat(intake.evaluate("4").report().decidingPaths()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Gives a failure the path of the step of a nested run it failed at")
+    void givesFailedPath() {
+        IOException gone = new IOException("disk gone");
+        Pipeline<String, String> reading = Pipeline.<String>builder("reading")
+                .step("read", input -> {
+                    throw gone;
+                })
+                .build();
+        Pipeline<String, String> loading = Pipeline.<String>builder("loading")
+                .pipeline("load", reading)
+                .build();
+
+        PipelineResult<String> result = loading.evaluate("file");
+
+        assertThat(result).isInstanceOfSatisfying(PipelineResult.Failed.class,
+                failed -> assertThat(failed.step()).isEqualTo("load/read"));
     }
 
 }
