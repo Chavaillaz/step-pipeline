@@ -109,6 +109,10 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
         }
         PipelineResult<O> result = journal.completeExceptionally(error);
         Guard.rethrowFatal(error);
+        if (error instanceof InterruptedException) {
+            // Caught on its way out of the run, the interruption is kept for the code after it, the summary written
+            Thread.currentThread().interrupt();
+        }
         return result;
     }
 

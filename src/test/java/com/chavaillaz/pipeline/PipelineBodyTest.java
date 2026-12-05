@@ -169,6 +169,25 @@ class PipelineBodyTest {
     }
 
     @Test
+    @DisplayName("Leaves the interruption of a step to the body catching it")
+    void leavesInterruptionToBody() {
+        Pipeline<String, String> pipeline = Pipeline.<String>builder("interrupted")
+                .options(options)
+                .body((input, run) -> {
+                    try {
+                        return run.step("wait", () -> {
+                            throw new InterruptedException("Stopped");
+                        });
+                    } catch (InterruptedException interruption) {
+                        return "fallback";
+                    }
+                });
+
+        assertThat(pipeline.run("value")).isEqualTo("fallback");
+        assertThat(Thread.interrupted()).isFalse();
+    }
+
+    @Test
     @DisplayName("Fails at the step whose exception the body wrapped in another one")
     void failsAtWrappedStep() {
         Pipeline<String, String> pipeline = Pipeline.<String>builder("wrapped")

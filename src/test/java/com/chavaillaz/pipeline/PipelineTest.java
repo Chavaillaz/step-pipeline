@@ -16,6 +16,7 @@ import java.io.Serial;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -355,10 +356,13 @@ class PipelineTest {
         }
 
         @Test
-        @DisplayName("Keeps the interruption of the thread when a step is interrupted")
+        @DisplayName("Keeps the interruption of the thread when a step is interrupted, once the summary is written")
         void keepsInterruption() {
+            AtomicBoolean interruptedWriting = new AtomicBoolean();
             Pipeline<String, String> interrupted = Pipeline.<String>builder("interrupted")
-                    .options(options)
+                    .options(PipelineOptions.builder()
+                            .summaryWriter(report -> interruptedWriting.set(Thread.currentThread().isInterrupted()))
+                            .build())
                     .step("wait", value -> {
                         throw new InterruptedException("Stopped");
                     })
@@ -368,6 +372,7 @@ class PipelineTest {
                         .isInstanceOf(PipelineException.class)
                         .hasCauseInstanceOf(InterruptedException.class);
                 assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                assertThat(interruptedWriting).isFalse();
             } finally {
                 Thread.interrupted();
             }

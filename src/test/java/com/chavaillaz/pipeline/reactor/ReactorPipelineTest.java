@@ -247,6 +247,18 @@ class ReactorPipelineTest {
         }
 
         @Test
+        @DisplayName("Leaves the thread signalling the interruption of a step as it is")
+        void leavesInterruption() {
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("interrupted")
+                    .options(options)
+                    .step("wait", value -> Mono.error(new InterruptedException("Stopped")))
+                    .build();
+
+            assertThat(pipeline.evaluate("value").block()).isInstanceOf(PipelineResult.Failed.class);
+            assertThat(Thread.interrupted()).isFalse();
+        }
+
+        @Test
         @DisplayName("Writes the summary of a cancelled run, naming the step it was running")
         void summarizesCancellation() {
             ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("slow")

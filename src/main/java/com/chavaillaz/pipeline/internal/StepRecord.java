@@ -151,10 +151,6 @@ public final class StepRecord implements StepContext {
         if (journal.options().isRejection(error)) {
             finish(StepOutcome.REJECTED, Results.reasonOf(error), error);
         } else {
-            if (error instanceof InterruptedException) {
-                // Caught on its way out of the step, the interruption is kept for the code after the run
-                Thread.currentThread().interrupt();
-            }
             finish(StepOutcome.FAILED, Results.describe(error), error);
         }
     }
