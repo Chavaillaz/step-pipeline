@@ -4,6 +4,7 @@ import static java.util.Objects.requireNonNull;
 
 import org.jspecify.annotations.Nullable;
 
+import com.chavaillaz.pipeline.internal.Results;
 import com.chavaillaz.pipeline.internal.RunJournal;
 import com.chavaillaz.pipeline.internal.RunSettings;
 import com.chavaillaz.pipeline.internal.StepKind;
@@ -109,6 +110,35 @@ final class DefaultPipelineRun implements PipelineRun {
             return false;
         }
         throw journal.stop(reason);
+    }
+
+    @Override
+    public <T extends @Nullable Object, R extends @Nullable Object> R pipeline(String name, Pipeline<T, R> pipeline,
+                                                                             T input) {
+        requireNonNull(pipeline, "pipeline");
+        StepRecord record = begin(name, StepKind.ACTION);
+        PipelineResult<R> result;
+        ObservationScope scope = record.enter();
+        try {
+            result = pipeline.evaluateWithin(record, input);
+        } catch (Throwable error) {
+            // Such as an error the JVM cannot recover from, which the nested run rethrows
+            record.end(error);
+            throw error;
+        } finally {
+            scope.close();
+        }
+        return switch (result) {
+            case PipelineResult.Succeeded<R> succeeded -> {
+                record.succeed();
+                yield succeeded.value();
+            }
+            case PipelineResult.Rejected<R> rejected -> throw record.rejectedBy(rejected);
+            case PipelineResult.Failed<R> failed -> {
+                record.end(failed.error());
+                throw Results.unchecked(failed);
+            }
+        };
     }
 
     @Override

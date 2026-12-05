@@ -105,6 +105,17 @@ public final class Results {
     }
 
     /**
+     * Gives the exception a run was rejected with: the one of the application, otherwise a rejection a step threw.
+     *
+     * @param report What the run did
+     * @return The exception, or {@code null} for a check that did not hold
+     */
+    static @Nullable Throwable rejectionError(RunReport report) {
+        Throwable application = applicationRejection(report);
+        return application != null ? application : rejectionCause(report);
+    }
+
+    /**
      * Gives the steps that decided how a run ended, each followed by the steps deciding how the run it nested ended:
      * {@code validate/amount}.
      *

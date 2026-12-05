@@ -75,7 +75,20 @@ public record RunSettings<I extends @Nullable Object>(
      * @return The journal of the run
      */
     public RunJournal start(I input) {
-        return new RunJournal(this, keyOf(input));
+        return new RunJournal(this, keyOf(input), null);
+    }
+
+    /**
+     * Starts a run nested in a step of another run, which reports it in place of a summary.
+     *
+     * @param step  The step running it
+     * @param input The input of the run, which its key is read from
+     * @return The journal of the run
+     */
+    public RunJournal startWithin(StepRecord step, I input) {
+        RunJournal journal = new RunJournal(this, keyOf(input), step);
+        step.nest(journal);
+        return journal;
     }
 
     private @Nullable String keyOf(I input) {

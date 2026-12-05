@@ -153,6 +153,25 @@ class OpenTelemetryObserverTest {
     }
 
     @Test
+    @DisplayName("Makes the run of a nested pipeline a child of its step, and its steps children of that run")
+    void nestsRun() {
+        Pipeline<String, String> validation = Pipeline.<String>builder("validation")
+                .options(options(observer()))
+                .step("format", value -> {
+                })
+                .build();
+        Pipeline.<String>builder("intake")
+                .options(options(observer()))
+                .pipeline("validate", validation)
+                .build()
+                .run("value");
+
+        assertThat(span("validation").getParentSpanId()).isEqualTo(span("validate").getSpanId());
+        assertThat(span("format").getParentSpanId()).isEqualTo(span("validation").getSpanId());
+        assertThat(span("validate").getParentSpanId()).isEqualTo(span("intake").getSpanId());
+    }
+
+    @Test
     @DisplayName("Leaves the status of a rejected step unset, with an event giving its reason")
     void marksRejection() {
         Pipeline.<Integer>builder("checks")

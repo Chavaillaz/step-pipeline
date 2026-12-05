@@ -29,12 +29,13 @@ import com.chavaillaz.pipeline.summary.SummaryWriter;
 
 /**
  * What a run did so far: its steps, the values and remarks it recorded, and whether it was rejected. Completed once,
- * which writes its summary and ends its observation, the first completion winning over any later one. Safe to use
- * from the threads of an asynchronous run.
+ * which writes its summary and ends its observation, the first completion winning over any later one. A run nested in
+ * a step of another writes no summary: the step reports it. Safe to use from the threads of an asynchronous run.
  */
 public final class RunJournal {
 
     private final RunSettings<?> settings;
+    private final @Nullable StepRecord parent;
     private final long start;
     private final RunObservation observation;
     private final List<StepRecord> steps = new ArrayList<>();
@@ -45,9 +46,10 @@ public final class RunJournal {
     private boolean rejected;
     private @Nullable PipelineResult<?> result;
 
-    RunJournal(RunSettings<?> settings, @Nullable String key) {
+    RunJournal(RunSettings<?> settings, @Nullable String key, @Nullable StepRecord parent) {
         this.settings = settings;
         this.key = key;
+        this.parent = parent;
         this.start = ticker();
         this.observation = Observers.start(settings.options().observers(), new RunStart(settings.name(), key));
     }
@@ -98,19 +100,47 @@ public final class RunJournal {
     }
 
     /**
-     * Makes the run current on this thread: its observation, and its name and key in MDC, with no step there.
+     * Gives the prefix of the fields this run puts in MDC: the one of the outermost run, for a nested run.
+     *
+     * @return The prefix
+     */
+    String fieldPrefix() {
+        return root().options().fieldPrefix();
+    }
+
+    /**
+     * Gives the path of a step of this run: its name, after the path of the step running this run when nested.
+     *
+     * @param step The name of the step
+     * @return The path, such as {@code validate/amount}
+     */
+    String pathOf(String step) {
+        StepRecord outer = parent;
+        return outer != null ? outer.path() + "/" + step : step;
+    }
+
+    private RunJournal root() {
+        StepRecord outer = parent;
+        return outer != null ? outer.journal().root() : this;
+    }
+
+    /**
+     * Makes the run current on this thread: its observation, and its name and key in MDC, with no step there. A
+     * nested run puts the name and key of the outermost run instead, along with the path of the step running it.
      *
      * @return The scope to close on this same thread
      */
     public ObservationScope enter() {
         ObservationScope observed = observation.makeCurrent();
-        String prefix = options().fieldPrefix();
-        // Fields left in MDC belong to another run, such as the one whose step runs this one, or to a step whose
-        // subscription a reactive run ends within: none of them may reach the summary
+        RunJournal root = root();
+        String prefix = fieldPrefix();
+        StepRecord outer = parent;
+        // Fields left in MDC belong to another run, such as one whose step calls this run without nesting it, or to
+        // a step whose subscription a reactive run ends within: none of them may reach the summary
         Map<String, @Nullable String> fields = new LinkedHashMap<>();
-        fields.put(prefix + "name", pipeline());
-        fields.put(prefix + "key", key());
-        fields.put(prefix + "step", null);
+        fields.put(prefix + "name", root.pipeline());
+        fields.put(prefix + "key", root.key());
+        fields.put(prefix + "step", outer != null ? outer.path() : null);
         ObservationScope mdc = Mdc.put(fields);
         return () -> {
             mdc.close();
@@ -297,9 +327,23 @@ public final class RunJournal {
             };
             result = built;
         }
-        write(report);
+        if (parent == null) {
+            write(report);
+        }
         observation.end(report);
         return built;
+    }
+
+    /**
+     * Gives the report of the run, once cancelled if it still runs, such as when the step it is nested in ends first.
+     *
+     * @return The report
+     */
+    RunReport reportOrCancel() {
+        cancel();
+        synchronized (this) {
+            return requireNonNull(result).report();
+        }
     }
 
     private RunReport report(List<StepResult> results, @Nullable Object value, @Nullable Throwable error,

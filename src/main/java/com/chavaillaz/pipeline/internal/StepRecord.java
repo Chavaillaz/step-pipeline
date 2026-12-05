@@ -11,6 +11,8 @@ import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
 import com.chavaillaz.pipeline.Note;
+import com.chavaillaz.pipeline.PipelineResult;
+import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepContext;
 import com.chavaillaz.pipeline.StepOutcome;
 import com.chavaillaz.pipeline.StepResult;
@@ -26,16 +28,19 @@ public final class StepRecord implements StepContext {
 
     private final RunJournal journal;
     private final String name;
+    private final String path;
     private final StepKind kind;
     private final long start;
     private final StepObservation observation;
     private final Map<String, @Nullable Object> attributes = new LinkedHashMap<>();
     private final List<Note> notes = new ArrayList<>();
+    private volatile @Nullable RunJournal nested;
     private volatile @Nullable StepResult result;
 
     StepRecord(RunJournal journal, String name, StepKind kind, int index) {
         this.journal = journal;
         this.name = name;
+        this.path = journal.pathOf(name);
         this.kind = kind;
         this.start = journal.ticker();
         this.observation = journal.observation().startStep(new StepStart(journal.pipeline(), name, index));
@@ -44,6 +49,7 @@ public final class StepRecord implements StepContext {
     StepRecord(RunJournal journal, StepResult finished) {
         this.journal = journal;
         this.name = finished.name();
+        this.path = journal.pathOf(name);
         this.kind = StepKind.ACTION;
         this.start = 0;
         this.observation = Observers.noopStep();
@@ -57,6 +63,19 @@ public final class StepRecord implements StepContext {
     @Override
     public String name() {
         return name;
+    }
+
+    /**
+     * Gives the name of the step after the path of the step running its run, when nested.
+     *
+     * @return The path, such as {@code validate/amount}
+     */
+    String path() {
+        return path;
+    }
+
+    void nest(RunJournal run) {
+        nested = run;
     }
 
     /**
@@ -102,14 +121,14 @@ public final class StepRecord implements StepContext {
 
     /**
      * Makes the step the one running on this thread: for {@link StepContext#current()}, for its observation, and as
-     * a field in MDC.
+     * a field in MDC, with its path when nested.
      *
      * @return The scope to close on this same thread
      */
     public ObservationScope enter() {
         ObservationScope current = CurrentStep.enter(this);
         ObservationScope observed = observation.makeCurrent();
-        ObservationScope mdc = Mdc.put(Map.of(journal.options().fieldPrefix() + "step", name));
+        ObservationScope mdc = Mdc.put(Map.of(journal.fieldPrefix() + "step", path));
         return () -> {
             mdc.close();
             observed.close();
@@ -163,6 +182,18 @@ public final class StepRecord implements StepContext {
     }
 
     /**
+     * Ends the step as rejected by the run nested in it, with its reasons and the exception it was rejected with,
+     * whatever the options of this run make of that exception.
+     *
+     * @param rejection How the nested run ended
+     * @return The exception stopping this run
+     */
+    public RuntimeException rejectedBy(PipelineResult.Rejected<?> rejection) {
+        finish(StepOutcome.REJECTED, rejection.reason(), Results.rejectionError(rejection.report()));
+        return stopRun();
+    }
+
+    /**
      * Tells whether the run goes on once this step rejected its input.
      *
      * @return {@code true} for a rule when the pipeline continues after a rejection
@@ -188,13 +219,16 @@ public final class StepRecord implements StepContext {
     }
 
     private void finish(StepOutcome outcome, @Nullable String reason, @Nullable Throwable error) {
+        RunJournal run = nested;
+        // The run nested in the step ends before it, cancelled if still running, so that the step reports it whole
+        RunReport report = run != null ? run.reportOrCancel() : null;
         StepResult ended;
         synchronized (this) {
             if (result != null) {
                 return;
             }
             Duration duration = Duration.ofNanos(Math.max(0, journal.ticker() - start));
-            ended = new StepResult(name, outcome, duration, reason, error, attributes, notes, null);
+            ended = new StepResult(name, outcome, duration, reason, error, attributes, notes, report);
             result = ended;
         }
         // Outside of the lock of the step: the journal takes its own, held while it cancels the steps still running

@@ -79,6 +79,22 @@ public interface PipelineRun {
     <E extends Exception> boolean check(String name, StepCondition<E> condition, String reason) throws E;
 
     /**
+     * Runs another pipeline as a step, whose steps the summary of this run shows within it, the nested run writing
+     * no summary of its own. Its failure fails the step, and is thrown as {@link Pipeline#run(Object)} throws it.
+     *
+     * @param name     The name of the step
+     * @param pipeline The pipeline to run
+     * @param input    The input of the nested run
+     * @param <T>      The type of the input
+     * @param <R>      The type of the value the nested run produces
+     * @return The value the nested run produced
+     * @throws RejectedException If the nested run rejected its input, which rejects the step and stops this run, or
+     *                           if an earlier rule rejected the input and the pipeline continues after a rejection:
+     *                           this step is reported as not run
+     */
+    <T extends @Nullable Object, R extends @Nullable Object> R pipeline(String name, Pipeline<T, R> pipeline, T input);
+
+    /**
      * Records a step the body chose not to run.
      *
      * @param name The name of the step

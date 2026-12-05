@@ -22,6 +22,7 @@ import com.chavaillaz.pipeline.internal.Definition;
 import com.chavaillaz.pipeline.internal.Erased;
 import com.chavaillaz.pipeline.internal.Guard;
 import com.chavaillaz.pipeline.internal.Handoff;
+import com.chavaillaz.pipeline.internal.Results;
 import com.chavaillaz.pipeline.internal.RunJournal;
 import com.chavaillaz.pipeline.internal.RunSettings;
 import com.chavaillaz.pipeline.internal.StepKind;
@@ -101,7 +102,21 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
      * @return How the run ended
      */
     public PipelineResult<O> evaluate(I input) {
-        RunJournal journal = settings.start(input);
+        return evaluate(input, settings.start(input));
+    }
+
+    /**
+     * Runs the pipeline within a step of another run, which reports the run in place of its summary.
+     *
+     * @param step  The step running the pipeline
+     * @param input The input of the run
+     * @return How the run ended
+     */
+    PipelineResult<O> evaluateWithin(StepRecord step, I input) {
+        return evaluate(input, settings.startWithin(step, input));
+    }
+
+    private PipelineResult<O> evaluate(I input, RunJournal journal) {
         O value = null;
         Throwable error = null;
         boolean relayed = false;
@@ -475,6 +490,21 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
         }
 
         /**
+         * Adds a step running another pipeline on the value, producing the value the next steps are given. The
+         * nested run writes no summary: the summary of this run shows its steps within this step. Its rejection
+         * rejects this step and stops the run, and its failure fails this step.
+         *
+         * @param name     The name of the step
+         * @param pipeline The pipeline to run
+         * @param <R>      The type of the value it produces
+         * @return The builder
+         */
+        public <R extends @Nullable Object> Builder<I, R> pipeline(String name,
+                                                                   Pipeline<? super O, ? extends R> pipeline) {
+            return add(declare(name, StepKind.TRANSFORM, nesting(pipeline)));
+        }
+
+        /**
          * Adds a step acting on the value, which passes on unchanged, such as persisting it.
          *
          * @param name The name of the step
@@ -652,6 +682,18 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
         }
 
         /**
+         * Adds a step running another pipeline on the value, whose steps the summary of the run shows within it.
+         *
+         * @param name     The name of the step
+         * @param pipeline The pipeline to run
+         * @return The group
+         * @see Builder#pipeline(String, Pipeline)
+         */
+        public Group<T> pipeline(String name, Pipeline<? super T, ?> pipeline) {
+            return with(List.of(declare(name, StepKind.ACTION, nesting(pipeline))));
+        }
+
+        /**
          * Adds a rule: a step verifying the value, which throws a {@link RejectedException}, or another exception
          * {@link PipelineOptions#isRejection(Throwable) rejecting} it, to refuse it.
          *
@@ -727,6 +769,18 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
 
     private static SyncStep declare(String name, StepKind kind, SyncAction action) {
         return new SyncStep(RunSettings.requireName(name, "step"), kind, null, action, null);
+    }
+
+    private static SyncAction nesting(Pipeline<?, ?> pipeline) {
+        Pipeline<@Nullable Object, @Nullable Object> nested = Erased.of(requireNonNull(pipeline, "pipeline"));
+        return (value, record) -> switch (nested.evaluateWithin(record, value)) {
+            case PipelineResult.Succeeded<@Nullable Object> succeeded -> succeeded.value();
+            case PipelineResult.Rejected<@Nullable Object> rejected -> throw record.rejectedBy(rejected);
+            // The exception itself, as a step throwing it: this run reports and throws it as its own
+            case PipelineResult.Failed<@Nullable Object> failed -> throw failed.error() instanceof Exception exception
+                    ? exception
+                    : Results.unchecked(failed);
+        };
     }
 
     private static SyncAction consuming(StepConsumer<?> step) {

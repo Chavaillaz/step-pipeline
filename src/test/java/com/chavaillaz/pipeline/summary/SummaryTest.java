@@ -88,6 +88,37 @@ class SummaryTest {
         }
 
         @Test
+        @DisplayName("Writes the steps of a nested pipeline within its step, and no summary of its own")
+        void nested() {
+            Pipeline<Integer, Integer> validation = Pipeline.<Integer>builder("order-validation")
+                    .options(PipelineOptions.builder().ticker(ticker).build())
+                    .check("currency", amount -> true, "unknown currency")
+                    .check("amount", amount -> {
+                        ticker.advanceMillis(0.1);
+                        return amount > 0;
+                    }, "amount must be positive")
+                    .build();
+            Pipeline<String, Integer> nesting = Pipeline.<String>builder("order-intake")
+                    .options(PipelineOptions.builder().ticker(ticker).build())
+                    .key(value -> "ORD-" + value)
+                    .map("parse", value -> {
+                        ticker.advanceMillis(2);
+                        return Integer.parseInt(value);
+                    })
+                    .pipeline("validate", validation)
+                    .step("persist", amount -> ticker.advanceMillis(14))
+                    .build();
+
+            nesting.evaluate("-5");
+
+            assertThat(logs.message(LOGGER)).isEqualTo("order-intake [ORD--5] rejected by validate/amount in 2.1 ms: "
+                    + "✔ parse 2.0 ms, ✘ validate 0.1 ms [✔ currency <0.1 ms, ✘ amount 0.1 ms "
+                    + "(amount must be positive)], · persist");
+            assertThat(logs.fields(LOGGER)).containsEntry("pipeline.step", "validate/amount");
+            assertThat(logs.events("com.chavaillaz.pipeline.order-validation")).isEmpty();
+        }
+
+        @Test
         @DisplayName("Names the step a run failed at, with the exception in the same event, at ERROR")
         void failed() {
             assertThatThrownBy(() -> pipeline.run("abc")).isInstanceOf(NumberFormatException.class);

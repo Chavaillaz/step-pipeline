@@ -107,6 +107,7 @@ Pipeline<OrderMessage, Order> intake = Pipeline.<OrderMessage>builder("order-int
 | `check(name, predicate, reason)`   | Verifies a condition, refusing the value with the reason given when it fails       |
 | `rules(list, name, applier)`       | Declares a rule for each element of a list, such as the rule beans of an application |
 | `parallel(executor, group)`        | Runs the steps of a group at once, see [Parallel steps](#parallel-steps)           |
+| `pipeline(name, pipeline)`         | Runs another pipeline, whose value the next steps are given, see [Nested pipelines](#nested-pipelines) |
 | `when(predicate)`                  | Skips the steps the previous call declared unless the condition holds              |
 
 The rules of an application become steps of their own:
@@ -273,6 +274,37 @@ INFO  checkout [ORD-4711] succeeded in 316 ms: ✔ parse 2.0 ms, ✔ stock 120 m
 Reactor, Mutiny and `CompletableFuture` pipelines run steps at once in their body instead, such as with `Mono.zip` or
 `thenCombine`.
 
+### Nested pipelines
+
+A pipeline runs another as one of its steps, such as rules several pipelines share, and writes one summary for both,
+the steps of the nested run within its step:
+
+```java
+Pipeline<OrderMessage, Order> intake = Pipeline.<OrderMessage>builder("order-intake")
+        .key(OrderMessage::id)
+        .map("parse", parser::parse)
+        .pipeline("validate", validation)                   // the order-validation pipeline above
+        .step("persist", repository::save)
+        .build();
+```
+
+```text
+WARN  order-intake [ORD-4712] rejected by validate/amount in 2.4 ms: ✔ parse 2.0 ms, ✘ validate 0.3 ms [✔ currency 0.1 ms, ✘ amount 0.1 ms (amount must be positive)], · persist
+```
+
+- **The nested run gives the next steps its value**, and writes no summary of its own: its report is the `nested()`
+  of the `StepResult` of its step, and a table indents its steps under the step.
+- **Its rejection rejects the step** with its reasons, and stops the run. Its failure fails the step, the run then
+  throwing its exception as its own.
+- **It runs with its own options**, such as its observers and the exceptions it takes as rejections, the summary
+  being written as the options of the outer run have it.
+- **Its steps carry their path** in the field `pipeline.step` of MDC, such as `validate/amount`, along with the name
+  and key of the outer run, as do the headline and the fields of the summary.
+- **Its span is a child of its step**, and the spans of its steps children of its own.
+
+A body runs one through `run.pipeline(name, pipeline, input)`, and a group of parallel steps through
+`pipeline(name, pipeline)`.
+
 ### The summary
 
 Each step is marked by how it ended: ✔ succeeded, ✘ rejected, ⚠ failed, ○ skipped, · not run, ⊘ cancelled.
@@ -306,7 +338,7 @@ The summary event carries the fields of the run in MDC, for that event only, whi
 | `pipeline.outcome`     | `SUCCEEDED`, `REJECTED`, `FAILED` or `CANCELLED`                                    |
 | `pipeline.duration`    | The duration of the run, in milliseconds                                           |
 | `pipeline.slow`        | `true` when the run took longer than the duration given to `slowRun(...)`           |
-| `pipeline.step`        | The steps that rejected the run, or the one it failed or was cancelled at          |
+| `pipeline.step`        | The steps that rejected the run, or the one it failed or was cancelled at, `validate/amount` when nested |
 | `pipeline.reason`      | Why the run was rejected or failed                                                  |
 | `pipeline.<attribute>` | Each attribute the run and its steps recorded, the fields above winning over them   |
 
