@@ -4,6 +4,7 @@ import static java.util.Objects.requireNonNull;
 
 import java.util.Map;
 
+import org.jspecify.annotations.Nullable;
 import reactor.core.Exceptions;
 import reactor.core.publisher.Mono;
 import reactor.util.context.Context;
@@ -45,7 +46,7 @@ final class ReactorSteps {
             try {
                 built = requireNonNull(factory.create(record), "The step " + name + " gave no publisher");
             } catch (Throwable error) {
-                Exceptions.throwIfJvmFatal(error);
+                throwIfFatal(journal, record, error);
                 built = Mono.error(error);
             } finally {
                 scope.close();
@@ -55,6 +56,10 @@ final class ReactorSteps {
                 ObservationScope subscription = record.enter();
                 try {
                     source.subscribe(subscriber);
+                } catch (Error error) {
+                    // Reactor throws, rather than signals, an error the JVM cannot recover from
+                    throwIfFatal(journal, record, error);
+                    throw error;
                 } finally {
                     subscription.close();
                 }
@@ -70,6 +75,24 @@ final class ReactorSteps {
                     .onErrorResume(error -> record.outcome() == StepOutcome.REJECTED && record.continuesRun(),
                             error -> Mono.empty());
         });
+    }
+
+    /**
+     * Throws an error the JVM cannot recover from, as Reactor does, once the step and its run ended with it: no signal
+     * would end them otherwise.
+     *
+     * @param journal The journal of the run
+     * @param record  The step the error ends, if any
+     * @param error   The exception caught
+     */
+    static void throwIfFatal(RunJournal journal, @Nullable StepRecord record, Throwable error) {
+        if (Exceptions.isJvmFatal(error)) {
+            if (record != null) {
+                record.end(error);
+            }
+            journal.completeExceptionally(error);
+            Exceptions.throwIfJvmFatal(error);
+        }
     }
 
     private static Context withEntries(Context context, Map<Object, Object> entries) {

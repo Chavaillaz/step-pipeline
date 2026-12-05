@@ -10,7 +10,6 @@ import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 import org.reactivestreams.Publisher;
 import org.slf4j.Logger;
-import reactor.core.Exceptions;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -103,7 +102,8 @@ public final class ReactorPipeline<I, O> {
     /**
      * Gives the run of the pipeline on an input, emitting how it ended, and never failing for a step: a stream of
      * messages, for instance, goes on after one is rejected. The summary is written before. A body completing empty,
-     * as a {@code Mono<Void>} does, succeeds with a {@code null} value.
+     * as a {@code Mono<Void>} does, succeeds with a {@code null} value. An error the JVM cannot recover from, such as
+     * running out of memory, is thrown rather than signalled, as Reactor does, once the summary is written.
      *
      * @param input The input of the run
      * @return The run
@@ -118,7 +118,7 @@ public final class ReactorPipeline<I, O> {
                         ? requireNonNull(body.process(input, new DefaultReactorRun(journal)), "The body gave no publisher")
                         : Erased.of(execute(input, journal));
             } catch (Throwable error) {
-                Exceptions.throwIfJvmFatal(error);
+                ReactorSteps.throwIfFatal(journal, null, error);
                 execution = Mono.error(error);
             } finally {
                 scope.close();
@@ -147,8 +147,8 @@ public final class ReactorPipeline<I, O> {
                 try {
                     applies = condition.test(value);
                 } catch (Throwable error) {
-                    Exceptions.throwIfJvmFatal(error);
                     StepRecord record = journal.startStep(step.name(), step.kind());
+                    ReactorSteps.throwIfFatal(journal, record, error);
                     record.end(error);
                     return record.outcome() == StepOutcome.REJECTED && record.continuesRun()
                             ? Mono.just(value)

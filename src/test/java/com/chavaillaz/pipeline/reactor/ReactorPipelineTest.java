@@ -7,6 +7,7 @@ import static com.chavaillaz.pipeline.StepOutcome.REJECTED;
 import static com.chavaillaz.pipeline.StepOutcome.SKIPPED;
 import static com.chavaillaz.pipeline.StepOutcome.SUCCEEDED;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.tuple;
 
@@ -203,6 +204,46 @@ class ReactorPipelineTest {
 
             StepVerifier.create(pipeline.run(5)).verifyErrorMessage("No threshold");
             assertThat(outcomes(writer.single())).containsExactly(tuple("alert", FAILED));
+        }
+
+        @Test
+        @DisplayName("Throws an error the JVM cannot recover from, as Reactor does, once the summary is written")
+        void throwsFatalError() {
+            ReactorPipeline<String, String> function = ReactorPipeline.<String>builder("function")
+                    .options(options)
+                    .step("deep", value -> {
+                        throw new StackOverflowError("Too deep");
+                    })
+                    .build();
+            ReactorPipeline<String, String> subscription = ReactorPipeline.<String>builder("subscription")
+                    .options(options)
+                    .step("deep", value -> Mono.fromCallable(() -> {
+                        throw new StackOverflowError("Too deep");
+                    }))
+                    .build();
+            ReactorPipeline<String, String> condition = ReactorPipeline.<String>builder("condition")
+                    .options(options)
+                    .step("alert", value -> Mono.empty())
+                    .when(value -> {
+                        throw new StackOverflowError("No threshold");
+                    })
+                    .build();
+            ReactorPipeline<String, String> body = ReactorPipeline.<String>builder("body")
+                    .options(options)
+                    .body((input, run) -> {
+                        throw new StackOverflowError("No chain");
+                    });
+
+            assertThatExceptionOfType(StackOverflowError.class).isThrownBy(() -> function.run("value").block());
+            assertThatExceptionOfType(StackOverflowError.class).isThrownBy(() -> subscription.run("value").block());
+            assertThatExceptionOfType(StackOverflowError.class).isThrownBy(() -> condition.run("value").block());
+            assertThatExceptionOfType(StackOverflowError.class).isThrownBy(() -> body.run("value").block());
+
+            assertThat(writer.reports()).extracting(RunReport::outcome)
+                    .containsExactly(Outcome.FAILED, Outcome.FAILED, Outcome.FAILED, Outcome.FAILED);
+            assertThat(outcomes(writer.reports().get(0))).containsExactly(tuple("deep", FAILED));
+            assertThat(outcomes(writer.reports().get(1))).containsExactly(tuple("deep", FAILED));
+            assertThat(outcomes(writer.reports().get(2))).containsExactly(tuple("alert", FAILED));
         }
 
         @Test
