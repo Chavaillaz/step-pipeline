@@ -359,6 +359,9 @@ Uni<Void> onOrder(OrderMessage message) {
 }
 ```
 
+A `Uni` emits an item even when it is `null`, as a `Uni<Void>` does: a step producing the value of the next ones gives
+them `null`, where an empty `Mono` fails its step in a `ReactorPipeline`.
+
 ### Tracing and metrics
 
 An observer given to the options watches every run:
