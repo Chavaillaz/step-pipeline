@@ -21,7 +21,6 @@ import com.chavaillaz.pipeline.StepPredicate;
 import com.chavaillaz.pipeline.internal.DeclaredStep;
 import com.chavaillaz.pipeline.internal.Definition;
 import com.chavaillaz.pipeline.internal.Erased;
-import com.chavaillaz.pipeline.internal.Guard;
 import com.chavaillaz.pipeline.internal.Results;
 import com.chavaillaz.pipeline.internal.RunJournal;
 import com.chavaillaz.pipeline.internal.RunSettings;
@@ -113,7 +112,7 @@ public final class MutinyPipeline<I extends @Nullable Object, O extends @Nullabl
                         ? requireNonNull(body.process(input, new DefaultMutinyRun(journal)), "The body gave no publisher")
                         : Erased.of(execute(input, journal));
             } catch (Throwable error) {
-                Guard.rethrowFatal(error);
+                // Mutiny makes every exception a failure, even one the JVM cannot recover from, and so does the run
                 execution = Uni.createFrom().failure(error);
             } finally {
                 scope.close();
@@ -142,7 +141,6 @@ public final class MutinyPipeline<I extends @Nullable Object, O extends @Nullabl
                 try {
                     applies = condition.test(value);
                 } catch (Throwable error) {
-                    Guard.rethrowFatal(error);
                     StepRecord record = journal.startStep(step.name(), step.kind());
                     record.end(error);
                     return record.outcome() == StepOutcome.REJECTED && record.continuesRun()

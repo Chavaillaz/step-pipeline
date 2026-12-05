@@ -207,6 +207,38 @@ class MutinyPipelineTest {
         }
 
         @Test
+        @DisplayName("Records an error the JVM cannot recover from as a failure, as Mutiny does")
+        void recordsFatalError() {
+            MutinyPipeline<String, String> step = MutinyPipeline.<String>builder("step")
+                    .options(options)
+                    .step("deep", value -> {
+                        throw new StackOverflowError("Too deep");
+                    })
+                    .build();
+            MutinyPipeline<String, String> condition = MutinyPipeline.<String>builder("condition")
+                    .options(options)
+                    .step("alert", value -> Uni.createFrom().voidItem())
+                    .when(value -> {
+                        throw new StackOverflowError("No threshold");
+                    })
+                    .build();
+            MutinyPipeline<String, String> body = MutinyPipeline.<String>builder("body")
+                    .options(options)
+                    .body((input, run) -> {
+                        throw new StackOverflowError("No chain");
+                    });
+
+            subscribe(step.run("value")).awaitFailure().assertFailedWith(StackOverflowError.class, "Too deep");
+            subscribe(condition.run("value")).awaitFailure().assertFailedWith(StackOverflowError.class, "No threshold");
+            subscribe(body.run("value")).awaitFailure().assertFailedWith(StackOverflowError.class, "No chain");
+
+            assertThat(writer.reports()).extracting(RunReport::outcome)
+                    .containsExactly(Outcome.FAILED, Outcome.FAILED, Outcome.FAILED);
+            assertThat(outcomes(writer.reports().get(0))).containsExactly(tuple("deep", FAILED));
+            assertThat(outcomes(writer.reports().get(1))).containsExactly(tuple("alert", FAILED));
+        }
+
+        @Test
         @DisplayName("Refuses a condition on a step producing the value of the next ones")
         void refusesConditionOnMap() {
             MutinyPipeline.Builder<String, Integer> builder = MutinyPipeline.<String>builder("map")

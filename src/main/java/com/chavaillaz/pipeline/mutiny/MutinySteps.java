@@ -9,7 +9,6 @@ import io.smallrye.mutiny.subscription.UniSubscriber;
 import org.jspecify.annotations.Nullable;
 
 import com.chavaillaz.pipeline.StepOutcome;
-import com.chavaillaz.pipeline.internal.Guard;
 import com.chavaillaz.pipeline.internal.RunJournal;
 import com.chavaillaz.pipeline.internal.StepKind;
 import com.chavaillaz.pipeline.internal.StepRecord;
@@ -47,7 +46,7 @@ final class MutinySteps {
             try {
                 built = requireNonNull(factory.create(record), "The step " + name + " gave no publisher");
             } catch (Throwable error) {
-                Guard.rethrowFatal(error);
+                // Mutiny makes every exception a failure, even one the JVM cannot recover from, and so does the step
                 built = Uni.createFrom().failure(error);
             } finally {
                 scope.close();
