@@ -119,6 +119,21 @@ public final class RunJournal {
         return outer != null ? outer.path() + "/" + step : step;
     }
 
+    /**
+     * Gives the fields a step of this run puts in MDC: its path, and the key of the outermost run, once known.
+     *
+     * @param path The path of the step
+     * @return The fields, by name
+     */
+    Map<String, String> stepFields(String path) {
+        RunJournal root = root();
+        String prefix = root.options().fieldPrefix();
+        String rootKey = root.key();
+        return rootKey != null
+                ? Map.of(prefix + "step", path, prefix + "key", rootKey)
+                : Map.of(prefix + "step", path);
+    }
+
     private RunJournal root() {
         StepRecord outer = parent;
         return outer != null ? outer.journal().root() : this;

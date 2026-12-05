@@ -322,6 +322,24 @@ class SummaryTest {
         }
 
         @Test
+        @DisplayName("Puts the key a body sets in MDC for the steps it runs after")
+        void putsKeySetByBody() {
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("keyed")
+                    .body((input, run) -> {
+                        run.key("K-" + input);
+                        run.step("log", () -> LoggerFactory.getLogger("test.step").info("Working on {}", input));
+                        return input;
+                    });
+
+            pipeline.run("1");
+
+            assertThat(logs.fields("test.step"))
+                    .containsEntry("pipeline.key", "K-1")
+                    .containsEntry("pipeline.step", "log");
+            assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
+        }
+
+        @Test
         @DisplayName("Leaves the key and the step of the run around out of the fields of a run within its step")
         void leavesOuterFieldsOut() {
             Pipeline<String, String> inner = Pipeline.<String>builder("inner")
