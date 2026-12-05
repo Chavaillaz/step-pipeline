@@ -360,8 +360,8 @@ public final class ReactorPipeline<I, O> {
          *
          * @param condition The condition on the value they are given
          * @return The builder
-         * @throws IllegalStateException If the previous call declared no step, or one producing the value of the
-         *                               next steps
+         * @throws IllegalStateException If no step was declared yet, or the previous call declared one producing the
+         *                               value of the next steps
          */
         public Builder<I, O> when(StepPredicate<? super O> condition) {
             return new Builder<>(definition.when(Erased.of(requireNonNull(condition, "condition"))));

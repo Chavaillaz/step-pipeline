@@ -106,7 +106,8 @@ public record Definition<I extends @Nullable Object, S extends DeclaredStep<S>>(
     public Definition<I, S> withSteps(List<S> added) {
         List<S> all = new ArrayList<>(steps);
         all.addAll(added);
-        return new Definition<>(name, options, logger, policy, key, all, added.isEmpty() ? -1 : steps.size());
+        // A list of rules may be empty, such as when an application has none: a condition on it has none to skip
+        return new Definition<>(name, options, logger, policy, key, all, steps.size());
     }
 
     /**

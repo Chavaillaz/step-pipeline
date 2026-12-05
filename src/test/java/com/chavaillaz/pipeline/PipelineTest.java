@@ -434,6 +434,20 @@ class PipelineTest {
         }
 
         @Test
+        @DisplayName("Accepts a condition on an empty list of rules, having none to skip")
+        void conditionsNoRules() {
+            Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("no-rules")
+                    .options(options)
+                    .rules(List.<String>of(), name -> name, (rule, value) -> {
+                    })
+                    .when(value -> false)
+                    .build();
+
+            assertThat(pipeline.run(1)).isEqualTo(1);
+            assertThat(writer.single().steps()).isEmpty();
+        }
+
+        @Test
         @DisplayName("Fails the step whose condition throws")
         void failsCondition() {
             Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("conditions")
