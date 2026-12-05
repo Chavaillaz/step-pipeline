@@ -16,6 +16,7 @@ import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepOutcome;
 import com.chavaillaz.pipeline.StepResult;
 import com.chavaillaz.pipeline.summary.SummaryFormat;
+import com.chavaillaz.pipeline.summary.Symbols;
 
 @DisplayName("Summary text")
 class SummaryTextTest {
@@ -71,6 +72,24 @@ class SummaryTextTest {
                     ✘ amount    1.0 ms  amount must be positive
                     · limit
                   · persist""");
+    }
+
+    @Test
+    @DisplayName("Aligns the columns of a table whose symbols differ in width")
+    void alignsSymbols() {
+        PipelineOptions options = PipelineOptions.builder()
+                .format(SummaryFormat.TABLE)
+                .symbols(new Symbols("ok", "rejected", "failed", "skipped", "-", "cancelled"))
+                .build();
+
+        assertThat(SummaryText.render(intake(validation()), options)).isEqualTo("""
+                order-intake [ORD-1] rejected by validate/amount in 5.0 ms
+                  ok       parse       2.0 ms
+                  rejected validate    3.0 ms  rules=3
+                    ok       currency  1.0 ms
+                    rejected amount    1.0 ms  amount must be positive
+                    -        limit
+                  -        persist""");
     }
 
     @Test

@@ -211,6 +211,10 @@ public final class SummaryText {
     private static String table(StringBuilder text, List<Item> items) {
         List<Row> rows = new ArrayList<>();
         rows(items, "", rows);
+        int symbolWidth = rows.stream()
+                .mapToInt(row -> row.item().symbol().length())
+                .max()
+                .orElse(0);
         int labelWidth = rows.stream()
                 .mapToInt(row -> row.indent().length() + row.item().label().length())
                 .max()
@@ -224,7 +228,7 @@ public final class SummaryText {
             Item item = row.item();
             StringBuilder line = new StringBuilder("  ")
                     .append(row.indent())
-                    .append(item.symbol())
+                    .append(pad(item.symbol(), symbolWidth, false))
                     .append(' ')
                     .append(pad(item.label(), labelWidth - row.indent().length(), false));
             if (durationWidth > 0) {
