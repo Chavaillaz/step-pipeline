@@ -50,6 +50,15 @@ class PipelineNestedTest {
                 .orElseThrow();
     }
 
+    Pipeline<Integer, Integer> reading(IOException error) {
+        return Pipeline.<Integer>builder("reading")
+                .options(options)
+                .step("read", amount -> {
+                    throw error;
+                })
+                .build();
+    }
+
     Pipeline<String, Integer> intake(Pipeline<Integer, Integer> nested) {
         return Pipeline.<String>builder("order-intake")
                 .options(options)
@@ -237,24 +246,44 @@ class PipelineNestedTest {
         }
 
         @Test
-        @DisplayName("Throws a checked exception of the nested run in a PipelineException, its step failing with it")
+        @DisplayName("Fails with a checked exception of the nested run as its own, its step failing with it")
         void failsChecked() {
             IOException gone = new IOException("disk gone");
-            Pipeline<Integer, Integer> failing = Pipeline.<Integer>builder("failing")
-                    .options(options)
-                    .step("read", amount -> {
-                        throw gone;
-                    })
-                    .build();
             Pipeline<String, Integer> intake = Pipeline.<String>builder("order-intake")
                     .options(options)
-                    .body((input, run) -> run.pipeline("load", failing, Integer.parseInt(input)));
+                    .body((input, run) -> run.pipeline("load", reading(gone), Integer.parseInt(input)));
 
+            PipelineResult<Integer> result = intake.evaluate("4");
+
+            assertThat(result).isInstanceOfSatisfying(PipelineResult.Failed.class,
+                    failed -> assertThat(failed.error()).isSameAs(gone));
+            assertThat(result.report().reason()).isEqualTo("IOException: disk gone");
+            assertThat(step(result.report(), "load").error()).isSameAs(gone);
             assertThatThrownBy(() -> intake.run("4"))
-                    .isInstanceOf(PipelineException.class)
+                    .isInstanceOfSatisfying(PipelineException.class,
+                            thrown -> assertThat(thrown.report()).isEqualTo(writer.reports().getLast()))
+                    .hasMessage("order-intake failed at load/read: IOException: disk gone")
                     .hasCause(gone);
+        }
+
+        @Test
+        @DisplayName("Gives the body a checked exception of the nested run in a PipelineException it can handle")
+        void handlesChecked() {
+            IOException gone = new IOException("disk gone");
+            Pipeline<String, Integer> intake = Pipeline.<String>builder("order-intake")
+                    .options(options)
+                    .body((input, run) -> {
+                        try {
+                            return run.pipeline("load", reading(gone), Integer.parseInt(input));
+                        } catch (PipelineException failure) {
+                            assertThat(failure).hasMessage("reading failed at read: IOException: disk gone");
+                            return -1;
+                        }
+                    });
+
+            assertThat(intake.run("4")).isEqualTo(-1);
+            assertThat(writer.single().outcome()).isEqualTo(Outcome.SUCCEEDED);
             assertThat(step(writer.single(), "load").outcome()).isEqualTo(FAILED);
-            assertThat(step(writer.single(), "load").error()).isSameAs(gone);
         }
 
         @Test

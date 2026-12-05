@@ -2,6 +2,8 @@ package com.chavaillaz.pipeline;
 
 import static java.util.Objects.requireNonNull;
 
+import java.io.Serial;
+
 import org.jspecify.annotations.Nullable;
 
 import com.chavaillaz.pipeline.internal.Results;
@@ -136,7 +138,9 @@ final class DefaultPipelineRun implements PipelineRun {
             case PipelineResult.Rejected<R> rejected -> throw record.rejectedBy(rejected);
             case PipelineResult.Failed<R> failed -> {
                 record.end(failed.error());
-                throw Results.unchecked(failed);
+                throw failed.error() instanceof Exception error && !(error instanceof RuntimeException)
+                        ? new NestedFailure(failed)
+                        : Results.unchecked(failed);
             }
         };
     }
@@ -165,6 +169,21 @@ final class DefaultPipelineRun implements PipelineRun {
             throw journal.stop(null);
         }
         return journal.startStep(name, kind);
+    }
+
+    /**
+     * The checked exception a nested run failed with, which a body cannot throw as it is: unless the body handles it,
+     * the run of the body takes it back, and fails with it as its step did.
+     */
+    static final class NestedFailure extends PipelineException {
+
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        private NestedFailure(PipelineResult.Failed<?> failed) {
+            super(Results.message(failed.report()), failed.error(), failed.report());
+        }
+
     }
 
 }

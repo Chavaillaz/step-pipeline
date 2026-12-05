@@ -126,6 +126,8 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
         } catch (Relayed thrown) {
             error = thrown.error();
             relayed = true;
+        } catch (DefaultPipelineRun.NestedFailure thrown) {
+            error = requireNonNull(thrown.getCause());
         } catch (Throwable thrown) {
             error = thrown;
         } finally {
