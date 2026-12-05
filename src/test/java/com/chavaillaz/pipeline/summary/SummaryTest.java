@@ -3,6 +3,7 @@ package com.chavaillaz.pipeline.summary;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Duration;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -320,6 +321,46 @@ class SummaryTest {
                     .run("1");
 
             assertThat(logs.single(LOGGER).getLevel()).isEqualTo(Level.DEBUG);
+        }
+
+        @Test
+        @DisplayName("Logs a slow run at least at the level of slow runs, saying so in its summary and its fields")
+        void logsSlowRun() {
+            intake(PipelineOptions.builder().slowRun(Duration.ofMillis(40), org.slf4j.event.Level.WARN).build())
+                    .run("4711");
+
+            LogEvent event = logs.single(LOGGER);
+            assertThat(event.getLevel()).isEqualTo(Level.WARN);
+            assertThat(event.getMessage().getFormattedMessage())
+                    .startsWith("order-intake [ORD-4711] succeeded in 47 ms, slower than 40 ms: ✔ parse 2.0 ms");
+            assertThat(logs.fields(LOGGER)).containsEntry("pipeline.slow", "true");
+        }
+
+        @Test
+        @DisplayName("Keeps the level of a slow run whose outcome has a higher one")
+        void keepsHigherLevel() {
+            Pipeline<String, Integer> pipeline = intake(PipelineOptions.builder()
+                    .slowRun(Duration.ofMillis(1), org.slf4j.event.Level.WARN)
+                    .build());
+
+            assertThatThrownBy(() -> pipeline.run("abc")).isInstanceOf(NumberFormatException.class);
+
+            LogEvent event = logs.single(LOGGER);
+            assertThat(event.getLevel()).isEqualTo(Level.ERROR);
+            assertThat(event.getMessage().getFormattedMessage())
+                    .startsWith("order-intake [ORD-abc] failed at parse in 2.0 ms, slower than 1.0 ms: ⚠ parse");
+        }
+
+        @Test
+        @DisplayName("Leaves a run taking no longer than the duration of slow runs as it is")
+        void leavesFastRun() {
+            intake(PipelineOptions.builder().slowRun(Duration.ofMillis(48), org.slf4j.event.Level.WARN).build())
+                    .run("4711");
+
+            LogEvent event = logs.single(LOGGER);
+            assertThat(event.getLevel()).isEqualTo(Level.INFO);
+            assertThat(event.getMessage().getFormattedMessage()).doesNotContain("slower");
+            assertThat(logs.fields(LOGGER)).doesNotContainKey("pipeline.slow");
         }
 
         @Test

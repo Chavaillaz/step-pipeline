@@ -242,6 +242,9 @@ java.net.SocketTimeoutException: Read timed out
 - **The level follows the outcome**: `INFO` when the run succeeded, `WARN` when it was rejected or cancelled,
   `ERROR` when it failed. A failure carries its exception, whose stack trace lands in the same event, while a
   rejection carries none.
+- **A slow run**, taking longer than the duration given to `slowRun(...)` of the options, says so after its duration,
+  and is logged at least at the level given with it, so that a run succeeding in 3 s rather than 50 ms is noticed
+  without a dashboard: `order-intake [ORD-4714] succeeded in 3.12 s, slower than 1.00 s: ...`.
 - **The logger** is `com.chavaillaz.pipeline.` followed by the name of the pipeline, so that each pipeline can be
   tuned in the configuration of the logging, or the one given to `logger(...)` of the builder.
 - **Nothing is formatted** when the level of the summary is off.
@@ -256,6 +259,7 @@ The summary event carries the fields of the run in MDC, for that event only, whi
 | `pipeline.key`         | What identifies the run, when known                                                 |
 | `pipeline.outcome`     | `SUCCEEDED`, `REJECTED`, `FAILED` or `CANCELLED`                                    |
 | `pipeline.duration`    | The duration of the run, in milliseconds                                           |
+| `pipeline.slow`        | `true` when the run took longer than the duration given to `slowRun(...)`           |
 | `pipeline.step`        | The steps that rejected the run, or the one it failed or was cancelled at          |
 | `pipeline.reason`      | Why the run was rejected or failed                                                  |
 | `pipeline.<attribute>` | Each attribute the run and its steps recorded, the fields above winning over them   |
@@ -268,6 +272,7 @@ The options shared by the pipelines set how their summaries are written:
 ```java
 PipelineOptions options = PipelineOptions.builder()
         .level(Outcome.SUCCEEDED, Level.DEBUG)          // keeps only the problems in production
+        .slowRun(Duration.ofSeconds(1), Level.WARN)     // a run longer than a second is logged at WARN at least
         .format(SummaryFormat.TABLE)                    // a line per step rather than the steps on one line
         .collapseSteps(true)                            // "✔ 38 steps 12 ms" rather than each of them
         .symbols(Symbols.ASCII)                         // + x ! - . / for a log pipeline that mangles Unicode

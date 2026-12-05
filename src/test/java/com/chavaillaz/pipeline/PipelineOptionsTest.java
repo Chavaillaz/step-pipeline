@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
+import java.time.Duration;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.event.Level;
@@ -30,6 +32,9 @@ class PipelineOptionsTest {
         assertThat(options.collapseSteps()).isFalse();
         assertThat(options.fieldPrefix()).isEqualTo("pipeline.");
         assertThat(options.maxValueLength()).isEqualTo(256);
+        assertThat(options.slowRun()).isNull();
+        assertThat(options.slowRunLevel()).isEqualTo(Level.WARN);
+        assertThat(options.isSlow(Duration.ofDays(1))).isFalse();
         assertThat(options.summaryWriter()).isNull();
         assertThat(options.observers()).isEmpty();
         assertThat(options.rejectOn()).isEmpty();
@@ -51,6 +56,7 @@ class PipelineOptionsTest {
                 .collapseSteps(true)
                 .fieldPrefix("p_")
                 .maxValueLength(12)
+                .slowRun(Duration.ofSeconds(1), Level.ERROR)
                 .summaryWriter(writer)
                 .observer(observer)
                 .rejectOn(IllegalArgumentException.class)
@@ -65,6 +71,8 @@ class PipelineOptionsTest {
         assertThat(copy.collapseSteps()).isTrue();
         assertThat(copy.fieldPrefix()).isEqualTo("p_");
         assertThat(copy.maxValueLength()).isEqualTo(12);
+        assertThat(copy.slowRun()).isEqualTo(Duration.ofSeconds(1));
+        assertThat(copy.slowRunLevel()).isEqualTo(Level.ERROR);
         assertThat(copy.summaryWriter()).isSameAs(writer);
         assertThat(copy.observers()).containsExactly(observer);
         assertThat(copy.rejectOn()).containsExactly(IllegalArgumentException.class);
@@ -79,6 +87,24 @@ class PipelineOptionsTest {
         assertThat(options.isRejection(new RejectedException("refused"))).isTrue();
         assertThat(options.isRejection(new NumberFormatException("subtype"))).isTrue();
         assertThat(options.isRejection(new IllegalStateException("failure"))).isFalse();
+    }
+
+    @Test
+    @DisplayName("Tells a slow run by its duration, longer than the one given")
+    void tellsSlowRuns() {
+        PipelineOptions options = PipelineOptions.builder().slowRun(Duration.ofSeconds(1), Level.WARN).build();
+
+        assertThat(options.isSlow(Duration.ofMillis(1001))).isTrue();
+        assertThat(options.isSlow(Duration.ofSeconds(1))).isFalse();
+    }
+
+    @Test
+    @DisplayName("Refuses a duration of slow runs that is not positive")
+    void refusesSlowRun() {
+        PipelineOptions.Builder builder = PipelineOptions.builder();
+
+        assertThatIllegalArgumentException().isThrownBy(() -> builder.slowRun(Duration.ZERO, Level.WARN));
+        assertThatIllegalArgumentException().isThrownBy(() -> builder.slowRun(Duration.ofMillis(-1), Level.WARN));
     }
 
     @Test

@@ -41,6 +41,10 @@ public final class SummaryText {
         StringBuilder text = new StringBuilder(headline(report))
                 .append(" in ")
                 .append(Durations.format(report.duration()));
+        Duration slowRun = options.slowRun();
+        if (slowRun != null && options.isSlow(report.duration())) {
+            text.append(", slower than ").append(Durations.format(slowRun));
+        }
         String details = details(null, report.attributes(), report.notes(), shownNotes(report), options);
         String reason = report.reason();
         if (reason != null && report.decidingSteps().isEmpty()) {

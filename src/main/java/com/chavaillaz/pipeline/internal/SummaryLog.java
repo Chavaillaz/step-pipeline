@@ -32,7 +32,7 @@ final class SummaryLog {
      * @param options How the summary is written
      */
     static void write(RunReport report, Logger logger, PipelineOptions options) {
-        Level level = options.level(report.outcome());
+        Level level = level(report, options);
         if (!logger.isEnabledForLevel(level)) {
             return;
         }
@@ -49,6 +49,20 @@ final class SummaryLog {
         } finally {
             fields.close();
         }
+    }
+
+    /**
+     * Gives the level of a summary: the one of the outcome of its run, raised to the one of slow runs when the run
+     * is slow.
+     *
+     * @param report  What the run did
+     * @param options The levels of the summaries
+     * @return The level
+     */
+    static Level level(RunReport report, PipelineOptions options) {
+        Level level = options.level(report.outcome());
+        Level slow = options.slowRunLevel();
+        return options.isSlow(report.duration()) && slow.toInt() > level.toInt() ? slow : level;
     }
 
     /**
@@ -73,6 +87,9 @@ final class SummaryLog {
         }
         fields.put(prefix + "outcome", report.outcome().name());
         fields.put(prefix + "duration", String.valueOf(report.duration().toMillis()));
+        if (options.isSlow(report.duration())) {
+            fields.put(prefix + "slow", "true");
+        }
         String steps = report.decidingSteps().stream()
                 .map(StepResult::name)
                 .distinct()

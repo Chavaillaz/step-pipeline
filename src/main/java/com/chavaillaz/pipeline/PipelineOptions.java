@@ -2,6 +2,7 @@ package com.chavaillaz.pipeline;
 
 import static java.util.Objects.requireNonNull;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -30,6 +31,8 @@ public final class PipelineOptions {
     private final boolean collapseSteps;
     private final String fieldPrefix;
     private final int maxValueLength;
+    private final @Nullable Duration slowRun;
+    private final Level slowRunLevel;
     private final @Nullable SummaryWriter summaryWriter;
     private final List<PipelineObserver> observers;
     private final List<Class<? extends Throwable>> rejectOn;
@@ -42,6 +45,8 @@ public final class PipelineOptions {
         this.collapseSteps = builder.collapseSteps;
         this.fieldPrefix = builder.fieldPrefix;
         this.maxValueLength = builder.maxValueLength;
+        this.slowRun = builder.slowRun;
+        this.slowRunLevel = builder.slowRunLevel;
         this.summaryWriter = builder.summaryWriter;
         this.observers = List.copyOf(builder.observers);
         this.rejectOn = List.copyOf(builder.rejectOn);
@@ -50,8 +55,8 @@ public final class PipelineOptions {
 
     /**
      * Gives the default settings: a summary on one line, logged at {@code INFO} when the run succeeded, at
-     * {@code WARN} when rejected or cancelled and at {@code ERROR} when failed, with its fields prefixed by
-     * {@code pipeline.}, and no observer.
+     * {@code WARN} when rejected or cancelled and at {@code ERROR} when failed, however long it took, with its fields
+     * prefixed by {@code pipeline.}, and no observer.
      *
      * @return The default settings
      */
@@ -133,6 +138,34 @@ public final class PipelineOptions {
     }
 
     /**
+     * Gives the duration beyond which a run is slow.
+     *
+     * @return The duration, or {@code null} when no run is slow
+     */
+    public @Nullable Duration slowRun() {
+        return slowRun;
+    }
+
+    /**
+     * Gives the level the summary of a slow run is logged at, at least.
+     *
+     * @return The level
+     */
+    public Level slowRunLevel() {
+        return slowRunLevel;
+    }
+
+    /**
+     * Tells whether a run is slow.
+     *
+     * @param duration How long the run took
+     * @return {@code true} when it took longer than the duration given to {@link Builder#slowRun(Duration, Level)}
+     */
+    public boolean isSlow(Duration duration) {
+        return slowRun != null && duration.compareTo(slowRun) > 0;
+    }
+
+    /**
      * Gives the writer replacing the summary logged through SLF4J.
      *
      * @return The writer, or {@code null} for the summary logged
@@ -202,6 +235,8 @@ public final class PipelineOptions {
         private boolean collapseSteps;
         private String fieldPrefix = "pipeline.";
         private int maxValueLength = 256;
+        private @Nullable Duration slowRun;
+        private Level slowRunLevel = Level.WARN;
         private @Nullable SummaryWriter summaryWriter;
         private final List<PipelineObserver> observers = new ArrayList<>();
         private final List<Class<? extends Throwable>> rejectOn = new ArrayList<>();
@@ -217,6 +252,8 @@ public final class PipelineOptions {
             this.collapseSteps = options.collapseSteps;
             this.fieldPrefix = options.fieldPrefix;
             this.maxValueLength = options.maxValueLength;
+            this.slowRun = options.slowRun;
+            this.slowRunLevel = options.slowRunLevel;
             this.summaryWriter = options.summaryWriter;
             this.observers.addAll(options.observers);
             this.rejectOn.addAll(options.rejectOn);
@@ -293,6 +330,25 @@ public final class PipelineOptions {
                 throw new IllegalArgumentException("The length kept must be positive: " + maxValueLength);
             }
             this.maxValueLength = maxValueLength;
+            return this;
+        }
+
+        /**
+         * Makes the runs taking longer than a duration slow: their summary says so, and is logged at least at the
+         * level given, such as {@code WARN} for a run that succeeded, to be noticed without a dashboard.
+         *
+         * @param threshold The duration beyond which a run is slow
+         * @param level     The level the summary of a slow run is logged at, at least
+         * @return This builder
+         * @throws IllegalArgumentException If the duration is not positive
+         */
+        public Builder slowRun(Duration threshold, Level level) {
+            requireNonNull(threshold, "threshold");
+            if (threshold.isNegative() || threshold.isZero()) {
+                throw new IllegalArgumentException("The duration of a slow run must be positive: " + threshold);
+            }
+            this.slowRun = threshold;
+            this.slowRunLevel = requireNonNull(level, "level");
             return this;
         }
 
