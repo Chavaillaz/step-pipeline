@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 
@@ -52,7 +53,7 @@ public final class SummaryText {
         String reason = report.reason();
         if (reason != null && report.decidingSteps().isEmpty()) {
             // Ended outside of its steps: the reason has no step to stand next to
-            details = join("; ", truncate(reason, options), details);
+            details = join("; ", shown(reason, options), details);
         }
         if (details != null) {
             text.append(" (").append(details).append(')');
@@ -78,7 +79,7 @@ public final class SummaryText {
         StringBuilder text = new StringBuilder(report.pipeline());
         String key = report.key();
         if (key != null) {
-            text.append(" [").append(key).append(']');
+            text.append(" [").append(oneLine(key)).append(']');
         }
         String steps = String.join(", ", Results.decidingPaths(report));
         text.append(' ').append(switch (report.outcome()) {
@@ -156,12 +157,12 @@ public final class SummaryText {
     private static @Nullable String details(@Nullable String reason, Map<String, @Nullable Object> attributes,
                                             List<Note> notes, boolean showNotes, PipelineOptions options) {
         String values = attributes.isEmpty() ? null : attributes.entrySet().stream()
-                .map(entry -> entry.getKey() + "=" + truncate(text(entry.getValue()), options))
+                .map(entry -> entry.getKey() + "=" + shown(text(entry.getValue()), options))
                 .collect(joining(", "));
         String remarks = !showNotes || notes.isEmpty() ? null : notes.stream()
-                .map(note -> truncate(text(note), options))
+                .map(note -> shown(text(note), options))
                 .collect(joining("; "));
-        return join("; ", reason != null ? truncate(reason, options) : null, values, remarks);
+        return join("; ", reason != null ? shown(reason, options) : null, values, remarks);
     }
 
     private static @Nullable String join(String separator, @Nullable String... parts) {
@@ -190,6 +191,46 @@ public final class SummaryText {
             Guard.rethrowFatal(error);
             return "<" + Results.describe(error) + ">";
         }
+    }
+
+    /**
+     * Writes a value as the summary shows it: cut short of the length the settings keep, then on one line.
+     */
+    private static String shown(String value, PipelineOptions options) {
+        return oneLine(truncate(value, options));
+    }
+
+    /**
+     * Writes a value on one line, its line breaks and other control characters escaped, so that a value spanning
+     * lines, such as the message of some exceptions, neither breaks the layout of the summary nor forges a line.
+     *
+     * @param value The value
+     * @return The value, {@code \n} standing for a line feed
+     */
+    static String oneLine(String value) {
+        StringBuilder escaped = null;
+        for (int i = 0; i < value.length(); i++) {
+            char character = value.charAt(i);
+            if (control(character)) {
+                if (escaped == null) {
+                    escaped = new StringBuilder(value.length() + 16).append(value, 0, i);
+                }
+                escaped.append(switch (character) {
+                    case '\n' -> "\\n";
+                    case '\r' -> "\\r";
+                    case '\t' -> "\\t";
+                    default -> String.format(Locale.ROOT, "\\u%04x", (int) character);
+                });
+            } else if (escaped != null) {
+                escaped.append(character);
+            }
+        }
+        return escaped != null ? escaped.toString() : value;
+    }
+
+    private static boolean control(char character) {
+        int type = Character.getType(character);
+        return type == Character.CONTROL || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR;
     }
 
     /**

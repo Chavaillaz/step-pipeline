@@ -327,6 +327,9 @@ java.net.SocketTimeoutException: Read timed out
   without a dashboard: `order-intake [ORD-4714] succeeded in 3.12 s, slower than 1.00 s: ...`.
 - **The logger** is `com.chavaillaz.pipeline.` followed by the name of the pipeline, so that each pipeline can be
   tuned in the configuration of the logging, or the one given to `logger(...)` of the builder.
+- **A value spanning lines**, such as the message of some exceptions, or a key read from the input, is written on one
+  line, its line breaks escaped as `\n`, so that it can neither break the summary nor forge a line of the log. The
+  fields keep it as it is.
 - **Nothing is formatted** when the level of the summary is off.
 
 The summary event carries the fields of the run in MDC, for that event only, which an appender writing JSON, or the

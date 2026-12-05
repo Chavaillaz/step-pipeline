@@ -185,6 +185,27 @@ class SummaryTextTest {
     }
 
     @Test
+    @DisplayName("Writes a value spanning lines on one line, escaping its line breaks and control characters")
+    void escapesLineBreaks() {
+        IllegalArgumentException error = new IllegalArgumentException("Unexpected character\r\n at line 1");
+        StepResult parse = new StepResult("parse", StepOutcome.FAILED, Duration.ofMillis(1),
+                "IllegalArgumentException: Unexpected character\r\n at line 1", error, Map.of("raw", "a\tb"),
+                List.of(Note.of("read {}", "\u001b[31mred\u2028")), null);
+        RunReport report = new RunReport("parsing", "ORD-1\nINFO forged", Outcome.FAILED, Duration.ofMillis(1),
+                List.of(parse, StepResult.of("persist", StepOutcome.NOT_RUN)), Map.of(), List.of(),
+                parse.reason(), error);
+
+        assertThat(SummaryText.render(report, PipelineOptions.builder().format(SummaryFormat.LIST).build()))
+                .isEqualTo("""
+                        parsing [ORD-1\\nINFO forged] failed at parse in 1.0 ms
+                          ⚠ parse 1.0 ms (IllegalArgumentException: Unexpected character\\r\\n at line 1; raw=a\\tb; \
+                        read \\u001b[31mred\\u2028)
+                          · persist""");
+        assertThat(SummaryLog.fields(report, PipelineOptions.defaults()))
+                .containsEntry("pipeline.key", "ORD-1\nINFO forged");
+    }
+
+    @Test
     @DisplayName("Keeps a character whole when cutting a value short")
     void keepsCharacters() {
         PipelineOptions options = PipelineOptions.builder().maxValueLength(2).build();
