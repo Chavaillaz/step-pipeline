@@ -15,11 +15,11 @@ import org.jspecify.annotations.Nullable;
  * @param key        What identifies the run, such as the identifier of the message it processed, if known
  * @param outcome    How the run ended
  * @param duration   How long it ran
- * @param steps      Its steps, in the order they started, then those it never reached
+ * @param steps      Its steps, in the order it reached them, then those it never reached
  * @param attributes The values recorded outside of its steps
  * @param notes      The remarks made outside of its steps
  * @param reason     Why it was rejected or failed, if it was
- * @param error      The exception it failed, or was rejected, with, if any
+ * @param error      The exception it failed or was rejected with, if any
  */
 public record RunReport(
         String pipeline,

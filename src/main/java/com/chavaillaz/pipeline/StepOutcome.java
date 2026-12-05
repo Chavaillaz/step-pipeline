@@ -21,7 +21,7 @@ public enum StepOutcome {
     FAILED,
 
     /**
-     * The condition of the step did not hold, so it did not run.
+     * The step did not run: its condition did not hold, or the body chose not to run it.
      */
     SKIPPED,
 
@@ -31,7 +31,8 @@ public enum StepOutcome {
     NOT_RUN,
 
     /**
-     * The subscriber of a reactive run cancelled it while the step was running.
+     * The step was cancelled while running, such as by the subscriber of a reactive run, or still ran when its run
+     * ended.
      */
     CANCELLED
 

@@ -78,7 +78,8 @@ public interface MutinyRun {
 
     /**
      * Records a rule verifying a condition at subscription, rejecting the input with the reason given when it does
-     * not hold: with a {@link RejectedException}, or by emitting when the pipeline continues after a rejection.
+     * not hold: with a {@link RejectedException}, or by emitting {@code false} when the pipeline continues after a
+     * rejection.
      *
      * @param name      The name of the check
      * @param condition The condition the input has to meet

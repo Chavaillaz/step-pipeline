@@ -14,7 +14,7 @@ import org.jspecify.annotations.Nullable;
  * @param name       The name of the step
  * @param outcome    How it ended, or why it did not run
  * @param duration   How long it ran, zero when it did not
- * @param reason     Why it was rejected, failed or skipped, if known
+ * @param reason     Why it was rejected or failed, if known
  * @param error      The exception it was rejected or failed with, if any
  * @param attributes The values it recorded, in the order it recorded them
  * @param notes      The remarks it made
