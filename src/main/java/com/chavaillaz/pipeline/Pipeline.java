@@ -26,7 +26,6 @@ import com.chavaillaz.pipeline.internal.RunJournal;
 import com.chavaillaz.pipeline.internal.RunSettings;
 import com.chavaillaz.pipeline.internal.StepKind;
 import com.chavaillaz.pipeline.internal.StepRecord;
-import com.chavaillaz.pipeline.internal.SyncRun;
 import com.chavaillaz.pipeline.observer.ObservationScope;
 
 /**
@@ -108,7 +107,7 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
         boolean relayed = false;
         ObservationScope scope = journal.enter();
         try {
-            value = body != null ? body.process(input, new SyncRun(journal)) : Erased.of(execute(input, journal));
+            value = body != null ? body.process(input, new DefaultPipelineRun(journal)) : Erased.of(execute(input, journal));
         } catch (Relayed thrown) {
             error = thrown.error();
             relayed = true;

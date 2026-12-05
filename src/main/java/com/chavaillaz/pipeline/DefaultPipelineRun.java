@@ -1,29 +1,23 @@
-package com.chavaillaz.pipeline.internal;
+package com.chavaillaz.pipeline;
 
 import static java.util.Objects.requireNonNull;
 
 import org.jspecify.annotations.Nullable;
 
-import com.chavaillaz.pipeline.PipelineRun;
-import com.chavaillaz.pipeline.StepAction;
-import com.chavaillaz.pipeline.StepCondition;
-import com.chavaillaz.pipeline.StepOutcome;
-import com.chavaillaz.pipeline.StepSupplier;
+import com.chavaillaz.pipeline.internal.RunJournal;
+import com.chavaillaz.pipeline.internal.RunSettings;
+import com.chavaillaz.pipeline.internal.StepKind;
+import com.chavaillaz.pipeline.internal.StepRecord;
 import com.chavaillaz.pipeline.observer.ObservationScope;
 
 /**
  * The run a synchronous body records its steps through.
  */
-public final class SyncRun implements PipelineRun {
+final class DefaultPipelineRun implements PipelineRun {
 
     private final RunJournal journal;
 
-    /**
-     * Creates the run of a body.
-     *
-     * @param journal The journal of the run
-     */
-    public SyncRun(RunJournal journal) {
+    DefaultPipelineRun(RunJournal journal) {
         this.journal = journal;
     }
 
