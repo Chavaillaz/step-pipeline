@@ -338,6 +338,20 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
         }
 
         /**
+         * Adds a step running another pipeline on the value, which passes on unchanged, so that
+         * {@link #when(StepPredicate)} can skip it. The nested run is reported and ends the step as with
+         * {@link #pipeline(String, FuturePipeline)}.
+         *
+         * @param name     The name of the step
+         * @param pipeline The pipeline to run, whose value is dropped
+         * @return The builder
+         */
+        public Builder<I, O> step(String name, FuturePipeline<? super O, ?> pipeline) {
+            FuturePipeline<@Nullable Object, @Nullable Object> nested = Erased.of(requireNonNull(pipeline, "pipeline"));
+            return add(name, StepKind.ACTION, (value, record) -> nested.runWithin(record, value));
+        }
+
+        /**
          * Adds a rule: a step verifying the value through a stage, which fails with a {@link RejectedException}, or
          * another exception {@link PipelineOptions#isRejection(Throwable) rejecting} it, to refuse it.
          *

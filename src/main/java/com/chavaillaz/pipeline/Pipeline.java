@@ -518,6 +518,19 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
         }
 
         /**
+         * Adds a step running another pipeline on the value, which passes on unchanged, so that
+         * {@link #when(StepPredicate)} can skip it. The nested run is reported and ends the step as with
+         * {@link #pipeline(String, Pipeline)}.
+         *
+         * @param name     The name of the step
+         * @param pipeline The pipeline to run, whose value is dropped
+         * @return The builder
+         */
+        public Builder<I, O> step(String name, Pipeline<? super O, ?> pipeline) {
+            return add(declare(name, StepKind.ACTION, nesting(pipeline)));
+        }
+
+        /**
          * Adds a rule: a step verifying the value, which throws a {@link RejectedException}, or another exception
          * {@link PipelineOptions#isRejection(Throwable) rejecting} it, to refuse it.
          *

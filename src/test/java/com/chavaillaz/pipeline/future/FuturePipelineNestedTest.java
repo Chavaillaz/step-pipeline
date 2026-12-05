@@ -4,6 +4,7 @@ import static com.chavaillaz.pipeline.StepOutcome.CANCELLED;
 import static com.chavaillaz.pipeline.StepOutcome.FAILED;
 import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
 import static com.chavaillaz.pipeline.StepOutcome.REJECTED;
+import static com.chavaillaz.pipeline.StepOutcome.SKIPPED;
 import static com.chavaillaz.pipeline.StepOutcome.SUCCEEDED;
 import static java.util.concurrent.CompletableFuture.completedFuture;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -137,6 +138,31 @@ class FuturePipelineNestedTest {
                     tuple("parse", SUCCEEDED), tuple("validate", SUCCEEDED), tuple("persist", SUCCEEDED));
             assertThat(outcomes(step(report, "validate").nested())).containsExactly(
                     tuple("currency", SUCCEEDED), tuple("amount", SUCCEEDED), tuple("scale", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Passes the value on unchanged when declared as a step, which a condition can skip")
+        void keepsValue() {
+            FuturePipeline<String, Integer> intake = FuturePipeline.<String>builder("order-intake")
+                    .options(options)
+                    .map("parse", Integer::parseInt)
+                    .step("validate", validation).when(amount -> amount < 100)
+                    .map("persist", amount -> amount + 1)
+                    .build();
+
+            assertThat(intake.run("4")).isCompletedWithValue(5);
+            assertThat(intake.run("400")).isCompletedWithValue(401);
+            assertThat(failure(intake.run("-5")))
+                    .isInstanceOf(RejectedException.class)
+                    .hasMessage("order-intake rejected by validate/amount: amount must be positive");
+
+            List<RunReport> reports = writer.reports();
+            assertThat(outcomes(step(reports.get(0), "validate").nested())).containsExactly(
+                    tuple("currency", SUCCEEDED), tuple("amount", SUCCEEDED), tuple("scale", SUCCEEDED));
+            assertThat(outcomes(reports.get(1))).containsExactly(
+                    tuple("parse", SUCCEEDED), tuple("validate", SKIPPED), tuple("persist", SUCCEEDED));
+            assertThat(outcomes(reports.get(2))).containsExactly(
+                    tuple("parse", SUCCEEDED), tuple("validate", REJECTED), tuple("persist", NOT_RUN));
         }
 
         @Test

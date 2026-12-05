@@ -108,6 +108,7 @@ Pipeline<OrderMessage, Order> intake = Pipeline.<OrderMessage>builder("order-int
 | `rules(list, name, applier)`       | Declares a rule for each element of a list, such as the rule beans of an application |
 | `parallel(executor, group)`        | Runs the steps of a group at once, see [Parallel steps](#parallel-steps)           |
 | `pipeline(name, pipeline)`         | Runs another pipeline, whose value the next steps are given, see [Nested pipelines](#nested-pipelines) |
+| `step(name, pipeline)`             | Runs another pipeline on the value, which passes on unchanged                      |
 | `when(predicate)`                  | Skips the steps the previous call declared unless the condition holds              |
 
 The rules of an application become steps of their own:
@@ -304,10 +305,16 @@ WARN  order-intake [ORD-4712] rejected by validate/amount in 2.4 ms: ✔ parse 2
   and key of the outer run, as do the headline and the fields of the summary.
 - **Its span is a child of its step**, and the spans of its steps children of its own.
 
+Declared through `step(name, pipeline)`, the nested run leaves the value unchanged, so that `when(...)` can skip it:
+
+```java
+        .step("screen", fraudScreening).when(Order::isLarge)   // its value dropped, skipped for small orders
+```
+
 A body runs one through `run.pipeline(name, pipeline, input)`, and a group of parallel steps through
 `pipeline(name, pipeline)`. Reactor, Mutiny and `CompletableFuture` pipelines nest one of their own kind through
-`pipeline(name, pipeline)` and `run.pipeline(name, pipeline, input)` as well, the nested run being cancelled with its
-step.
+`pipeline(name, pipeline)`, `step(name, pipeline)` and `run.pipeline(name, pipeline, input)` as well, the nested run
+being cancelled with its step.
 
 ### The summary
 
