@@ -20,17 +20,17 @@ import org.junit.jupiter.api.Test;
 import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.PipelineOptions;
-import com.chavaillaz.pipeline.RecordingWriter;
 import com.chavaillaz.pipeline.RejectedException;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepResult;
+import com.chavaillaz.pipeline.summary.RecordingWriter;
 
 @DisplayName("Mutiny pipeline nesting another")
 class MutinyPipelineNestedTest {
 
     final ManualTicker ticker = new ManualTicker();
     final RecordingWriter writer = new RecordingWriter();
-    final PipelineOptions options = writer.options(ticker);
+    final PipelineOptions options = ticker.options(writer);
 
     final MutinyPipeline<Integer, Integer> validation = MutinyPipeline.<Integer>builder("order-validation")
             .options(options)

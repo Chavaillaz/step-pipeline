@@ -37,19 +37,19 @@ import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.PipelineResult;
-import com.chavaillaz.pipeline.RecordingWriter;
 import com.chavaillaz.pipeline.RejectedException;
 import com.chavaillaz.pipeline.RejectionPolicy;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepContext;
 import com.chavaillaz.pipeline.StepResult;
+import com.chavaillaz.pipeline.summary.RecordingWriter;
 
 @DisplayName("Reactor pipeline")
 class ReactorPipelineTest {
 
     final ManualTicker ticker = new ManualTicker();
     final RecordingWriter writer = new RecordingWriter();
-    final PipelineOptions options = writer.options(ticker);
+    final PipelineOptions options = ticker.options(writer);
 
     final ReactorPipeline<String, Integer> intake = ReactorPipeline.<String>builder("intake")
             .options(options)

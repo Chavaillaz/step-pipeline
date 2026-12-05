@@ -16,12 +16,14 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import com.chavaillaz.pipeline.summary.RecordingWriter;
+
 @DisplayName("Pipeline with a body")
 class PipelineBodyTest {
 
     final ManualTicker ticker = new ManualTicker();
     final RecordingWriter writer = new RecordingWriter();
-    final PipelineOptions options = writer.options(ticker);
+    final PipelineOptions options = ticker.options(writer);
 
     @Test
     @DisplayName("Records the steps the body calls, each giving back what its code returns")

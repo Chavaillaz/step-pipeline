@@ -14,9 +14,9 @@ import com.chavaillaz.pipeline.LogCapture;
 import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
-import com.chavaillaz.pipeline.RecordingWriter;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepResult;
+import com.chavaillaz.pipeline.summary.RecordingWriter;
 
 @DisplayName("Pipeline observer")
 class PipelineObserverTest {

@@ -22,12 +22,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import com.chavaillaz.pipeline.summary.RecordingWriter;
+
 @DisplayName("Pipeline")
 class PipelineTest {
 
     final ManualTicker ticker = new ManualTicker();
     final RecordingWriter writer = new RecordingWriter();
-    final PipelineOptions options = writer.options(ticker);
+    final PipelineOptions options = ticker.options(writer);
 
     static List<Object> outcomes(RunReport report) {
         return report.steps().stream()

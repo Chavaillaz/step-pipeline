@@ -22,12 +22,14 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 
+import com.chavaillaz.pipeline.summary.RecordingWriter;
+
 @DisplayName("Pipeline nesting another")
 class PipelineNestedTest {
 
     final ManualTicker ticker = new ManualTicker();
     final RecordingWriter writer = new RecordingWriter();
-    final PipelineOptions options = writer.options(ticker);
+    final PipelineOptions options = ticker.options(writer);
 
     final Pipeline<Integer, Integer> validation = Pipeline.<Integer>builder("order-validation")
             .options(options)
@@ -166,7 +168,7 @@ class PipelineNestedTest {
         void writesOneSummary() {
             RecordingWriter own = new RecordingWriter();
             Pipeline<Integer, Integer> nested = Pipeline.<Integer>builder("own")
-                    .options(own.options(ticker))
+                    .options(ticker.options(own))
                     .map("double", amount -> amount * 2)
                     .build();
 

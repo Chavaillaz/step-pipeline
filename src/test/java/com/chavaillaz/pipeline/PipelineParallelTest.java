@@ -40,6 +40,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 
+import com.chavaillaz.pipeline.summary.RecordingWriter;
+
 @DisplayName("Pipeline with parallel steps")
 class PipelineParallelTest {
 
@@ -47,7 +49,7 @@ class PipelineParallelTest {
 
     final ManualTicker ticker = new ManualTicker();
     final RecordingWriter writer = new RecordingWriter();
-    final PipelineOptions options = writer.options(ticker);
+    final PipelineOptions options = ticker.options(writer);
     final ExecutorService executor = Executors.newFixedThreadPool(4, Thread.ofPlatform().name("worker-", 1).factory());
 
     static List<Object> outcomes(RunReport report) {

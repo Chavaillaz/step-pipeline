@@ -28,7 +28,6 @@ import org.slf4j.MDC;
 import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.PipelineOptions;
-import com.chavaillaz.pipeline.RecordingWriter;
 import com.chavaillaz.pipeline.RejectedException;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepResult;
@@ -37,13 +36,14 @@ import com.chavaillaz.pipeline.observer.PipelineObserver;
 import com.chavaillaz.pipeline.observer.RunObservation;
 import com.chavaillaz.pipeline.observer.StepObservation;
 import com.chavaillaz.pipeline.observer.StepStart;
+import com.chavaillaz.pipeline.summary.RecordingWriter;
 
 @DisplayName("Future pipeline nesting another")
 class FuturePipelineNestedTest {
 
     final ManualTicker ticker = new ManualTicker();
     final RecordingWriter writer = new RecordingWriter();
-    final PipelineOptions options = writer.options(ticker);
+    final PipelineOptions options = ticker.options(writer);
 
     final FuturePipeline<Integer, Integer> validation = FuturePipeline.<Integer>builder("order-validation")
             .options(options)
