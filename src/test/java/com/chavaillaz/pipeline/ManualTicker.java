@@ -4,6 +4,8 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 
+import com.chavaillaz.pipeline.summary.SummaryWriter;
+
 /**
  * A source of time moving only when a test moves it, so that the durations of a summary are known in advance.
  */
@@ -23,6 +25,19 @@ public final class ManualTicker implements LongSupplier {
      */
     public void advance(Duration duration) {
         nanos.addAndGet(duration.toNanos());
+    }
+
+    /**
+     * Gives the options writing the summaries to a writer, timed by this ticker.
+     *
+     * @param writer The writer of the summaries
+     * @return The options
+     */
+    public PipelineOptions options(SummaryWriter writer) {
+        return PipelineOptions.builder()
+                .summaryWriter(writer)
+                .ticker(this)
+                .build();
     }
 
     /**

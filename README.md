@@ -563,6 +563,25 @@ PipelineOptions options = PipelineOptions.builder()
 An observer of its own implements `PipelineObserver`, which is given each run as it starts, and the observation it
 returns its steps and its end.
 
+### Testing
+
+A `RecordingWriter` keeps the report of each run in place of its summary, for a test to assert on what the runs
+did, and `ticker(...)` takes a source of time the test moves itself, for durations known in advance:
+
+```java
+RecordingWriter writer = new RecordingWriter();
+Pipeline<String, Order> intake = OrderIntake.pipeline(PipelineOptions.builder().summaryWriter(writer).build());
+
+intake.evaluate("{\"amount\": -5}");
+
+RunReport report = writer.single();
+assertThat(report.outcome()).isEqualTo(Outcome.REJECTED);
+assertThat(report.step("validate/amount").map(StepResult::reason)).hasValue("amount must be positive");
+```
+
+`single()` fails with the summaries of the runs when none or several ended, and `clear()` forgets the reports kept,
+for a writer shared by several tests.
+
 ### Guarantees
 
 - The code behaves as it does without the library: values and exceptions pass through, a checked exception thrown
