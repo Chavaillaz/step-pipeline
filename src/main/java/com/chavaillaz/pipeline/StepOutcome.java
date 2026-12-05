@@ -31,8 +31,8 @@ public enum StepOutcome {
     NOT_RUN,
 
     /**
-     * The step was cancelled while running, such as by the subscriber of a reactive run, or still ran when its run
-     * ended.
+     * The step was cancelled while running, such as by the subscriber of a reactive run or the caller of a future
+     * one, or still ran when its run ended.
      */
     CANCELLED
 

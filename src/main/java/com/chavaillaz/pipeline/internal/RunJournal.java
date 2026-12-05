@@ -30,7 +30,7 @@ import com.chavaillaz.pipeline.summary.SummaryWriter;
 /**
  * What a run did so far: its steps, the values and remarks it recorded, and whether it was rejected. Completed once,
  * which writes its summary and ends its observation, the first completion winning over any later one. Safe to use
- * from the threads of a reactive run.
+ * from the threads of an asynchronous run.
  */
 public final class RunJournal {
 
@@ -116,6 +116,16 @@ public final class RunJournal {
             mdc.close();
             observed.close();
         };
+    }
+
+    /**
+     * Tells whether the run ended, such as cancelled by its caller while a step was running: a step starting then
+     * would be missing from its summary.
+     *
+     * @return {@code true} once the run is completed
+     */
+    public synchronized boolean ended() {
+        return result != null;
     }
 
     /**

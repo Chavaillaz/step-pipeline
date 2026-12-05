@@ -5,6 +5,8 @@
  *     <li>{@link com.chavaillaz.pipeline}: the synchronous pipeline, its results and its settings</li>
  *     <li>{@link com.chavaillaz.pipeline.reactor}: the pipeline whose steps return a Mono of Project Reactor</li>
  *     <li>{@link com.chavaillaz.pipeline.mutiny}: the pipeline whose steps return a Uni of SmallRye Mutiny</li>
+ *     <li>{@link com.chavaillaz.pipeline.future}: the pipeline whose steps return a CompletionStage, such as a
+ *     CompletableFuture</li>
  *     <li>{@link com.chavaillaz.pipeline.summary}: how the summary is laid out, and the writer replacing it</li>
  *     <li>{@link com.chavaillaz.pipeline.observer}: what an observer of the runs implements</li>
  *     <li>{@link com.chavaillaz.pipeline.opentelemetry}: the observer giving spans and histograms through
@@ -33,6 +35,7 @@ module com.chavaillaz.pipeline {
     requires static reactor.core;
 
     exports com.chavaillaz.pipeline;
+    exports com.chavaillaz.pipeline.future;
     exports com.chavaillaz.pipeline.micrometer;
     exports com.chavaillaz.pipeline.mutiny;
     exports com.chavaillaz.pipeline.observer;

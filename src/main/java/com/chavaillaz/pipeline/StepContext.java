@@ -12,9 +12,9 @@ import com.chavaillaz.pipeline.internal.CurrentStep;
 public interface StepContext {
 
     /**
-     * Gives the step running on this thread: within a step, or the code it calls, such as a service. In a reactive
-     * pipeline, a step runs on a thread while its function is called and its publisher subscribed, not in the
-     * callbacks of its publisher, which take the context the function captured:
+     * Gives the step running on this thread: within a step, or the code it calls, such as a service. In an
+     * asynchronous pipeline, a step runs on a thread while its function is called, and its publisher subscribed, not
+     * in the callbacks of its publisher or stage, which take the context the function captured:
      * <pre>{@code
      * .flatMap("lookup", order -> {
      *     StepContext step = StepContext.current();

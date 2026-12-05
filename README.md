@@ -14,8 +14,8 @@ INFO  order-intake [ORD-4711] succeeded in 47 ms: ✔ parse 2.0 ms, ✔ validate
 WARN  order-intake [ORD-4712] rejected by validate in 2.1 ms: ✔ parse 2.0 ms, ✘ validate 0.1 ms (amount must be positive), · enrich, · persist
 ```
 
-The same pipeline runs synchronous code, [Project Reactor](https://projectreactor.io) and
-[SmallRye Mutiny](https://smallrye.io/smallrye-mutiny) chains, and gives its runs and steps spans and histograms
+The same pipeline runs synchronous code, `CompletableFuture` stages, [Project Reactor](https://projectreactor.io)
+and [SmallRye Mutiny](https://smallrye.io/smallrye-mutiny) chains, and gives its runs and steps spans and histograms
 through [OpenTelemetry](https://opentelemetry.io) or observations of [Micrometer](https://micrometer.io). It leaves
 out what decides the flow of the application: a step that fails is reported as it failed, and the application keeps
 handling its exception as it did.
@@ -369,6 +369,44 @@ Uni<Void> onOrder(OrderMessage message) {
 
 A `Uni` emits an item even when it is `null`, as a `Uni<Void>` does: a step producing the value of the next ones gives
 them `null`, where an empty `Mono` fails its step in a `ReactorPipeline`.
+
+### CompletableFuture
+
+`FuturePipeline` does the same with steps returning a `CompletionStage`, such as the `CompletableFuture` of an
+asynchronous client, with no other library, and starts a run as soon as `run` or `evaluate` is called:
+
+```java
+FuturePipeline<OrderMessage, Order> intake = FuturePipeline.<OrderMessage>builder("order-intake")
+        .key(OrderMessage::id)
+        .map("parse", parser::parse)
+        .check("validate", order -> order.amount().signum() > 0, "amount must be positive")
+        .flatMap("enrich", enricher::enrich)                // Order -> CompletionStage<Order>
+        .step("persist", repository::save)                  // Order -> CompletionStage<?>, awaited, the order passing on
+        .build();
+
+CompletableFuture<Order> order = intake.run(message);
+```
+
+A body records a step by calling the code starting its stage, through `run.step(name, code)`, and steps started at
+once run at the same time, each with its own duration:
+
+```java
+FuturePipeline<OrderMessage, Order> intake = FuturePipeline.<OrderMessage>builder("order-intake")
+        .body((message, run) -> run.step("reserve", () -> inventory.reserve(message))
+                .thenCombine(run.step("score", () -> fraud.score(message)), Order::new)
+                .thenCompose(order -> run.step("price", () -> pricing.price(order))));
+```
+
+- A step runs on the thread completing the one before, the first one on the thread calling `run`: a step to run on
+  another thread starts its stage there, such as with `CompletableFuture.supplyAsync(supplier, executor)`.
+- The future of a run completed from outside, such as cancelled or timed out by `orTimeout`, cancels the run: its
+  summary is written, the step running is cancelled, and no other step starts. The stage of that step is left
+  running, as other code may wait for it.
+- Every exception fails its step, even an error the JVM cannot recover from, as a `CompletableFuture` does. A step
+  whose stage fails with a `CompletionException`, as a dependent stage does, is recorded with the exception it wraps,
+  which the run fails with.
+- A step is the one `StepContext.current()` gives while its code is called, not in the callbacks of its stage, which
+  take the context the code captured.
 
 ### Tracing and metrics
 

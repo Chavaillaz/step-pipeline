@@ -21,7 +21,7 @@ public enum Outcome {
     FAILED,
 
     /**
-     * The subscriber of a reactive run cancelled it before it ended.
+     * The subscriber of a reactive run, or the caller of a future one, cancelled it before it ended.
      */
     CANCELLED
 

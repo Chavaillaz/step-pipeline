@@ -21,7 +21,7 @@ public final class Results {
     }
 
     /**
-     * Gives the exception a reactive run signals: the one a step was rejected or failed with, unchanged, and a
+     * Gives the exception an asynchronous run signals: the one a step was rejected or failed with, unchanged, and a
      * {@link RejectedException} for a check that did not hold.
      *
      * @param result How the run ended, unsuccessfully
