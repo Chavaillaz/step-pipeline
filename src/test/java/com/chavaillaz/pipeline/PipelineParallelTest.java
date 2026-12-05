@@ -1,0 +1,644 @@
+package com.chavaillaz.pipeline;
+
+import static com.chavaillaz.pipeline.StepOutcome.CANCELLED;
+import static com.chavaillaz.pipeline.StepOutcome.FAILED;
+import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
+import static com.chavaillaz.pipeline.StepOutcome.REJECTED;
+import static com.chavaillaz.pipeline.StepOutcome.SKIPPED;
+import static com.chavaillaz.pipeline.StepOutcome.SUCCEEDED;
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.assertj.core.api.Assertions.assertThatNullPointerException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
+import static org.assertj.core.api.Assertions.tuple;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
+
+@DisplayName("Pipeline with parallel steps")
+class PipelineParallelTest {
+
+    static final int TIMEOUT = 5;
+
+    final ManualTicker ticker = new ManualTicker();
+    final RecordingWriter writer = new RecordingWriter();
+    final PipelineOptions options = writer.options(ticker);
+    final ExecutorService executor = Executors.newFixedThreadPool(4, Thread.ofPlatform().name("worker-", 1).factory());
+
+    static List<Object> outcomes(RunReport report) {
+        return report.steps().stream()
+                .map(step -> (Object) tuple(step.name(), step.outcome()))
+                .toList();
+    }
+
+    static void await(CountDownLatch latch) throws TimeoutException, InterruptedException {
+        if (!latch.await(TIMEOUT, SECONDS)) {
+            throw new TimeoutException("Not released in time");
+        }
+    }
+
+    @AfterEach
+    void shutDown() {
+        executor.shutdownNow();
+    }
+
+    @Nested
+    @DisplayName("Running")
+    class Running {
+
+        @Test
+        @DisplayName("Runs the steps of a group at once, then gives the next step the value unchanged")
+        void runsAtOnce() {
+            CyclicBarrier together = new CyclicBarrier(3);
+            Set<String> threads = ConcurrentHashMap.newKeySet();
+            StepConsumer<Integer> meet = value -> {
+                threads.add(Thread.currentThread().getName());
+                together.await(TIMEOUT, SECONDS);
+            };
+            Pipeline<String, Integer> pipeline = Pipeline.<String>builder("checkout")
+                    .options(options)
+                    .map("parse", Integer::parseInt)
+                    .parallel(executor, group -> group
+                            .step("reserve", meet)
+                            .rule("fraud", meet)
+                            .step("notify", meet))
+                    .map("double", value -> value * 2)
+                    .build();
+
+            assertThat(pipeline.run("21")).isEqualTo(42);
+            assertThat(threads).hasSize(3).doesNotContain(Thread.currentThread().getName());
+            assertThat(outcomes(writer.single())).containsExactly(
+                    tuple("parse", SUCCEEDED), tuple("reserve", SUCCEEDED), tuple("fraud", SUCCEEDED),
+                    tuple("notify", SUCCEEDED), tuple("double", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Lists the steps in the order declared, each timed from the start of the group")
+        void listsInOrder() {
+            CountDownLatch quickEnded = new CountDownLatch(1);
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("order")
+                    .options(options)
+                    .parallel(executor, group -> group
+                            .step("slow", value -> {
+                                await(quickEnded);
+                                ticker.advanceMillis(10);
+                            })
+                            .step("quick", value -> {
+                                ticker.advanceMillis(5);
+                                quickEnded.countDown();
+                            }))
+                    .build();
+
+            pipeline.run("value");
+
+            assertThat(writer.single().steps())
+                    .extracting(StepResult::name, StepResult::duration)
+                    .containsExactly(tuple("slow", Duration.ofMillis(15)), tuple("quick", Duration.ofMillis(5)));
+        }
+
+        @Test
+        @DisplayName("Runs groups declared one after the other in turn, the second one seeing what the first gave")
+        void runsGroupsInTurn() {
+            Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("groups")
+                    .options(options)
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .parallel(executor, group -> group
+                            .check("even", value -> value % 2 == 0, "must be even"))
+                    .parallel(executor, group -> group
+                            .step("reserve", value -> {
+                            }))
+                    .build();
+
+            pipeline.evaluate(3);
+
+            assertThat(outcomes(writer.single())).containsExactly(tuple("even", REJECTED), tuple("reserve", NOT_RUN));
+        }
+
+        @Test
+        @DisplayName("Passes the value on through a group without steps")
+        void passesEmptyGroup() {
+            Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("empty")
+                    .options(options)
+                    .parallel(executor, group -> group)
+                    .when(value -> false)
+                    .map("double", value -> value * 2)
+                    .build();
+
+            assertThat(pipeline.run(21)).isEqualTo(42);
+            assertThat(outcomes(writer.single())).containsExactly(tuple("double", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Reports the steps of a group the run did not reach as not run")
+        void reportsUnreached() {
+            Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("unreached")
+                    .options(options)
+                    .check("positive", value -> value > 0, "must be positive")
+                    .parallel(executor, group -> group
+                            .step("reserve", value -> {
+                            })
+                            .step("notify", value -> {
+                            }))
+                    .build();
+
+            pipeline.evaluate(-1);
+
+            assertThat(outcomes(writer.single())).containsExactly(
+                    tuple("positive", REJECTED), tuple("reserve", NOT_RUN), tuple("notify", NOT_RUN));
+        }
+
+    }
+
+    @Nested
+    @DisplayName("Context")
+    class Context {
+
+        @Test
+        @DisplayName("Gives each step on its thread its context, its field and the MDC of the thread of the run")
+        void handsContextOver() {
+            Map<String, Map<String, String>> fields = new ConcurrentHashMap<>();
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("context")
+                    .options(options)
+                    .key(value -> "K-" + value)
+                    .parallel(executor, group -> group
+                            .step("lookup", value -> {
+                                fields.put("lookup", MDC.getCopyOfContextMap());
+                                StepContext.current().attribute("name", StepContext.current().name());
+                            })
+                            .step("quote", value -> {
+                                fields.put("quote", MDC.getCopyOfContextMap());
+                                StepContext.current().note("quoted {}", value);
+                            }))
+                    .build();
+
+            MDC.put("request", "R-1");
+            try {
+                pipeline.run("1");
+            } finally {
+                MDC.remove("request");
+            }
+
+            assertThat(fields.get("lookup")).containsOnly(entry("request", "R-1"),
+                    entry("pipeline.name", "context"), entry("pipeline.key", "K-1"), entry("pipeline.step", "lookup"));
+            assertThat(fields.get("quote")).containsEntry("pipeline.step", "quote");
+            List<StepResult> steps = writer.single().steps();
+            assertThat(steps.get(0).attributes()).containsEntry("name", "lookup");
+            assertThat(steps.get(1).notes()).extracting(Note::message).containsExactly("quoted 1");
+        }
+
+        @Test
+        @DisplayName("Gives the threads of the executor back their own MDC, without step")
+        void restoresThreads() throws Exception {
+            AtomicReference<String> seen = new AtomicReference<>("unset");
+            try (ExecutorService single = Executors.newSingleThreadExecutor()) {
+                single.submit(() -> MDC.put("worker", "W-1")).get();
+                Pipeline<String, String> pipeline = Pipeline.<String>builder("restore")
+                        .options(options)
+                        .parallel(single, group -> group
+                                .step("work", value -> seen.set(MDC.get("worker"))))
+                        .build();
+
+                pipeline.run("value");
+
+                assertThat(seen.get()).isNull();
+                assertThat(single.submit(MDC::getCopyOfContextMap).get()).containsOnly(entry("worker", "W-1"));
+                assertThat(single.submit(() -> StepContext.current().name()).get()).isEmpty();
+            }
+        }
+
+    }
+
+    @Nested
+    @DisplayName("Failures and rejections")
+    class Endings {
+
+        @Test
+        @DisplayName("Lets every step end, then fails with the first failure in their order rather than in time")
+        void failsWithFirst() {
+            CountDownLatch secondFailing = new CountDownLatch(1);
+            IllegalStateException first = new IllegalStateException("Stock down");
+            IllegalArgumentException second = new IllegalArgumentException("Fraud down");
+            List<String> persisted = new CopyOnWriteArrayList<>();
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("failing")
+                    .options(options)
+                    .parallel(executor, group -> group
+                            .step("reserve", value -> {
+                                await(secondFailing);
+                                throw first;
+                            })
+                            .step("fraud", value -> {
+                                secondFailing.countDown();
+                                throw second;
+                            })
+                            .step("notify", value -> {
+                            }))
+                    .step("persist", persisted::add)
+                    .build();
+
+            assertThatThrownBy(() -> pipeline.run("value")).isSameAs(first);
+            RunReport report = writer.single();
+            assertThat(report.error()).isSameAs(first);
+            assertThat(outcomes(report)).containsExactly(tuple("reserve", FAILED), tuple("fraud", FAILED),
+                    tuple("notify", SUCCEEDED), tuple("persist", NOT_RUN));
+            assertThat(persisted).isEmpty();
+        }
+
+        @Test
+        @DisplayName("Fails rather than rejects when a step fails after one rejecting the value")
+        void failsBeforeRejecting() {
+            IllegalStateException down = new IllegalStateException("Service down");
+            Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("mixed")
+                    .options(options)
+                    .parallel(executor, group -> group
+                            .check("positive", value -> value > 0, "must be positive")
+                            .step("lookup", value -> {
+                                throw down;
+                            }))
+                    .build();
+
+            assertThatThrownBy(() -> pipeline.run(-1)).isSameAs(down);
+            assertThat(writer.single().outcome()).isEqualTo(Outcome.FAILED);
+            assertThat(outcomes(writer.single())).containsExactly(tuple("positive", REJECTED), tuple("lookup", FAILED));
+        }
+
+        @Test
+        @DisplayName("Lets every step end, then stops with every rejection of the group, the next steps not run")
+        void stopsOnRejections() {
+            List<String> acted = new CopyOnWriteArrayList<>();
+            Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("validation")
+                    .options(options)
+                    .parallel(executor, group -> group
+                            .check("positive", value -> value > 0, "must be positive")
+                            .check("even", value -> value % 2 == 0, "must be even")
+                            .step("reserve", value -> acted.add("reserve")))
+                    .step("persist", value -> acted.add("persist"))
+                    .build();
+
+            assertThatThrownBy(() -> pipeline.run(-3))
+                    .isInstanceOf(RejectedException.class)
+                    .hasMessage("validation rejected by positive, even: must be positive; must be even");
+            assertThat(outcomes(writer.single())).containsExactly(tuple("positive", REJECTED), tuple("even", REJECTED),
+                    tuple("reserve", SUCCEEDED), tuple("persist", NOT_RUN));
+            assertThat(acted).containsExactly("reserve");
+        }
+
+        @Test
+        @DisplayName("Runs the rules of a group at once and reports every rejection when the pipeline continues")
+        void continuesRules() {
+            CyclicBarrier together = new CyclicBarrier(3);
+            Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("divisors")
+                    .options(options)
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .parallel(executor, group -> group
+                            .rules(List.of(2, 3, 5), divisor -> "divisible by " + divisor, (divisor, value) -> {
+                                together.await(TIMEOUT, SECONDS);
+                                if (value % divisor != 0) {
+                                    throw new RejectedException("not divisible by " + divisor);
+                                }
+                            }))
+                    .check("small", value -> value < 100, "must be small")
+                    .step("persist", value -> {
+                    })
+                    .build();
+
+            PipelineResult<Integer> result = pipeline.evaluate(9);
+
+            assertThat(result).isInstanceOf(PipelineResult.Rejected.class);
+            assertThat(result.report().reason()).isEqualTo("not divisible by 2; not divisible by 5");
+            assertThat(outcomes(result.report())).containsExactly(tuple("divisible by 2", REJECTED),
+                    tuple("divisible by 3", SUCCEEDED), tuple("divisible by 5", REJECTED), tuple("small", SUCCEEDED),
+                    tuple("persist", NOT_RUN));
+        }
+
+        @Test
+        @DisplayName("Runs only the rules of a group after an earlier rejection when continuing, then stops")
+        void runsRulesAfterRejection() {
+            List<Integer> reserved = new CopyOnWriteArrayList<>();
+            Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("late")
+                    .options(options)
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .check("positive", value -> value > 0, "must be positive")
+                    .parallel(executor, group -> group
+                            .check("even", value -> value % 2 == 0, "must be even")
+                            .step("reserve", reserved::add)
+                            .check("small", value -> value < 100, "must be small"))
+                    .rule("final", value -> {
+                    })
+                    .build();
+
+            PipelineResult<Integer> result = pipeline.evaluate(-3);
+
+            assertThat(result).isInstanceOf(PipelineResult.Rejected.class);
+            assertThat(result.report().reason()).isEqualTo("must be positive; must be even");
+            assertThat(outcomes(result.report())).containsExactly(tuple("positive", REJECTED),
+                    tuple("even", REJECTED), tuple("reserve", NOT_RUN), tuple("small", SUCCEEDED),
+                    tuple("final", NOT_RUN));
+            assertThat(reserved).isEmpty();
+        }
+
+        @Test
+        @DisplayName("Runs every step of a group whatever the others give, even on an executor running them in turn")
+        void runsWhateverOthersGive() {
+            List<Integer> reserved = new CopyOnWriteArrayList<>();
+            Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("in-turn")
+                    .options(options)
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .parallel(Runnable::run, group -> group
+                            .check("even", value -> value % 2 == 0, "must be even")
+                            .step("reserve", reserved::add))
+                    .step("persist", value -> {
+                    })
+                    .build();
+
+            pipeline.evaluate(3);
+
+            assertThat(outcomes(writer.single())).containsExactly(tuple("even", REJECTED),
+                    tuple("reserve", SUCCEEDED), tuple("persist", NOT_RUN));
+            assertThat(reserved).containsExactly(3);
+        }
+
+        @Test
+        @DisplayName("Skips a step of a group whose condition does not hold, and a whole group under a condition")
+        void skipsSteps() {
+            Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("conditions")
+                    .options(options)
+                    .parallel(executor, group -> group
+                            .step("audit", value -> {
+                            })
+                            .when(value -> value > 10)
+                            .step("count", value -> {
+                            }))
+                    .parallel(executor, group -> group
+                            .step("notify", value -> {
+                            })
+                            .step("archive", value -> {
+                            }))
+                    .when(value -> value % 2 == 0)
+                    .build();
+
+            pipeline.run(5);
+
+            assertThat(outcomes(writer.single())).containsExactly(tuple("audit", SKIPPED), tuple("count", SUCCEEDED),
+                    tuple("notify", SKIPPED), tuple("archive", SKIPPED));
+        }
+
+        @Test
+        @DisplayName("Fails the step whose condition fails, the other steps of its group running still")
+        void failsCondition() {
+            IllegalStateException broken = new IllegalStateException("Broken condition");
+            List<String> ran = new CopyOnWriteArrayList<>();
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("condition")
+                    .options(options)
+                    .parallel(executor, group -> group
+                            .step("audit", ran::add)
+                            .when(value -> {
+                                throw broken;
+                            })
+                            .step("count", ran::add))
+                    .build();
+
+            assertThatThrownBy(() -> pipeline.run("value")).isSameAs(broken);
+            assertThat(outcomes(writer.single())).containsExactly(tuple("audit", FAILED), tuple("count", SUCCEEDED));
+            assertThat(ran).containsExactly("value");
+        }
+
+        @Test
+        @DisplayName("Fails the step its executor refuses, the other steps of its group running still")
+        void failsRefusedStep() {
+            RejectedExecutionException full = new RejectedExecutionException("Queue full");
+            AtomicInteger submitted = new AtomicInteger();
+            Executor refusingSecond = task -> {
+                if (submitted.incrementAndGet() == 2) {
+                    throw full;
+                }
+                task.run();
+            };
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("refused")
+                    .options(options)
+                    .parallel(refusingSecond, group -> group
+                            .step("reserve", value -> {
+                            })
+                            .step("fraud", value -> {
+                            })
+                            .step("notify", value -> {
+                            }))
+                    .build();
+
+            assertThatThrownBy(() -> pipeline.run("value")).isSameAs(full);
+            assertThat(outcomes(writer.single())).containsExactly(tuple("reserve", SUCCEEDED), tuple("fraud", FAILED),
+                    tuple("notify", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Fails the step its executor cancels, such as one cancelling the tasks it holds when shut down")
+        void failsCancelledStep() {
+            Executor cancelling = task -> ((Future<?>) task).cancel(false);
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("cancelled")
+                    .options(options)
+                    .parallel(cancelling, group -> group
+                            .step("reserve", value -> {
+                            }))
+                    .build();
+
+            assertThatThrownBy(() -> pipeline.run("value")).isInstanceOf(CancellationException.class);
+            assertThat(writer.single().outcome()).isEqualTo(Outcome.FAILED);
+            assertThat(outcomes(writer.single())).containsExactly(tuple("reserve", CANCELLED));
+        }
+
+        @Test
+        @DisplayName("Rethrows an error the JVM cannot recover from thrown while a step is recorded, ending it with it")
+        void rethrowsRecordingError() {
+            // The guard of the condition rethrows an error the JVM cannot recover from, out of the task of the step
+            PipelineOptions fatal = options.toBuilder().rejectOn(error -> {
+                if (error instanceof IllegalStateException) {
+                    throw new StackOverflowError("Too deep");
+                }
+                return false;
+            }).build();
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("recording")
+                    .options(fatal)
+                    .parallel(executor, group -> group
+                            .step("lookup", value -> {
+                                throw new IllegalStateException("Service down");
+                            }))
+                    .build();
+
+            assertThatThrownBy(() -> pipeline.evaluate("value")).isInstanceOf(StackOverflowError.class);
+            assertThat(writer.single().steps()).singleElement().satisfies(step -> {
+                assertThat(step.outcome()).isEqualTo(FAILED);
+                assertThat(step.error()).isInstanceOf(StackOverflowError.class);
+            });
+        }
+
+        @Test
+        @DisplayName("Rethrows an error the JVM cannot recover from once every step ended, over an earlier failure")
+        void rethrowsFatal() {
+            OutOfMemoryError fatal = new OutOfMemoryError("Simulated");
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("fatal")
+                    .options(options)
+                    .parallel(executor, group -> group
+                            .step("lookup", value -> {
+                                throw new IllegalStateException("Service down");
+                            })
+                            .step("allocate", value -> {
+                                throw fatal;
+                            }))
+                    .build();
+
+            assertThatThrownBy(() -> pipeline.evaluate("value")).isSameAs(fatal);
+            assertThat(writer.single().error()).isSameAs(fatal);
+            assertThat(outcomes(writer.single())).containsExactly(tuple("lookup", FAILED), tuple("allocate", FAILED));
+        }
+
+    }
+
+    @Nested
+    @DisplayName("Interruptions")
+    class Interruptions {
+
+        @Test
+        @DisplayName("Cancels the steps running when the thread of the run is interrupted, keeping its interruption")
+        void cancelsSteps() throws Exception {
+            CountDownLatch blocked = new CountDownLatch(2);
+            CountDownLatch interrupted = new CountDownLatch(2);
+            StepConsumer<String> block = value -> {
+                blocked.countDown();
+                try {
+                    new CountDownLatch(1).await();
+                } catch (InterruptedException interruption) {
+                    interrupted.countDown();
+                    throw interruption;
+                }
+            };
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("interrupted")
+                    .options(options)
+                    .parallel(executor, group -> group
+                            .step("reserve", block)
+                            .step("fraud", block))
+                    .step("persist", value -> {
+                    })
+                    .build();
+            AtomicReference<PipelineResult<String>> result = new AtomicReference<>();
+            AtomicBoolean keptInterruption = new AtomicBoolean();
+            Thread runner = Thread.ofPlatform().start(() -> {
+                result.set(pipeline.evaluate("value"));
+                keptInterruption.set(Thread.currentThread().isInterrupted());
+            });
+
+            await(blocked);
+            runner.interrupt();
+            assertThat(runner.join(Duration.ofSeconds(TIMEOUT))).isTrue();
+
+            assertThat(result.get()).isInstanceOfSatisfying(PipelineResult.Failed.class,
+                    failed -> assertThat(failed.error()).isInstanceOf(InterruptedException.class));
+            assertThat(keptInterruption).isTrue();
+            assertThat(outcomes(writer.single())).containsExactly(tuple("reserve", CANCELLED),
+                    tuple("fraud", CANCELLED), tuple("persist", NOT_RUN));
+            await(interrupted);
+        }
+
+        @Test
+        @DisplayName("Fails with the interruption of the thread of a step, kept there rather than given to the run")
+        void leavesRunUninterrupted() throws Exception {
+            AtomicBoolean keptByStep = new AtomicBoolean();
+            CountDownLatch ended = new CountDownLatch(1);
+            Executor threadPerTask = task -> Thread.ofPlatform().start(() -> {
+                task.run();
+                keptByStep.set(Thread.currentThread().isInterrupted());
+                ended.countDown();
+            });
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("step-interrupted")
+                    .options(options)
+                    .parallel(threadPerTask, group -> group
+                            .step("wait", value -> {
+                                throw new InterruptedException("Stopped");
+                            }))
+                    .build();
+
+            PipelineResult<String> result = pipeline.evaluate("value");
+
+            assertThat(Thread.currentThread().isInterrupted()).isFalse();
+            assertThat(result).isInstanceOfSatisfying(PipelineResult.Failed.class,
+                    failed -> assertThat(failed.error()).isInstanceOf(InterruptedException.class));
+            assertThat(outcomes(writer.single())).containsExactly(tuple("wait", FAILED));
+            await(ended);
+            assertThat(keptByStep).isTrue();
+        }
+
+    }
+
+    @Nested
+    @DisplayName("Builder")
+    class Builder {
+
+        @Test
+        @DisplayName("Refuses a missing executor, group function or group")
+        void refusesMissing() {
+            Pipeline.Builder<String, String> builder = Pipeline.<String>builder("missing").options(options);
+
+            assertThatNullPointerException().isThrownBy(() -> builder.parallel(null, group -> group));
+            assertThatNullPointerException().isThrownBy(() -> builder.parallel(executor, null));
+            assertThatNullPointerException().isThrownBy(() -> builder.parallel(executor, group -> null));
+        }
+
+        @Test
+        @DisplayName("Refuses a blank name for a step of a group, and a condition before any step")
+        void refusesInvalidSteps() {
+            Pipeline.Builder<String, String> builder = Pipeline.<String>builder("invalid").options(options);
+
+            assertThatIllegalArgumentException().isThrownBy(() -> builder.parallel(executor, group -> group
+                    .step(" ", value -> {
+                    })));
+            assertThatIllegalStateException().isThrownBy(() -> builder.parallel(executor, group -> group
+                    .when(value -> true)));
+        }
+
+        @Test
+        @DisplayName("Leaves a group kept aside unchanged by the steps added after it")
+        void isImmutable() {
+            AtomicReference<Pipeline.Group<String>> kept = new AtomicReference<>();
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("immutable")
+                    .options(options)
+                    .parallel(executor, group -> {
+                        kept.set(group.step("first", value -> {
+                        }));
+                        return kept.get().step("second", value -> {
+                        });
+                    })
+                    .parallel(executor, group -> kept.get())
+                    .build();
+
+            pipeline.run("value");
+
+            assertThat(outcomes(writer.single())).containsExactly(tuple("first", SUCCEEDED),
+                    tuple("second", SUCCEEDED), tuple("first", SUCCEEDED));
+        }
+
+    }
+
+}

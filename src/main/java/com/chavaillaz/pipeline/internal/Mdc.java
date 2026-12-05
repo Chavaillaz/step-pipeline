@@ -44,6 +44,24 @@ final class Mdc {
         return () -> restore(previous);
     }
 
+    /**
+     * Replaces the whole MDC of this thread for a while.
+     *
+     * @param entries The entries MDC holds then
+     * @return The scope giving back the entries it held before
+     */
+    static ObservationScope replace(Map<String, String> entries) {
+        Map<String, String> previous = Guard.get("copy MDC", MDC::getCopyOfContextMap, Map.of());
+        try {
+            MDC.setContextMap(entries);
+        } catch (RuntimeException error) {
+            Guard.run("restore MDC", () -> MDC.setContextMap(previous));
+            Guard.warn("put the fields of the run in MDC", error);
+            return ObservationScope.noop();
+        }
+        return () -> Guard.run("restore MDC", () -> MDC.setContextMap(previous));
+    }
+
     private static void restore(Map<String, @Nullable String> previous) {
         Guard.run("restore MDC", () -> previous.forEach((key, value) -> {
             if (value == null) {

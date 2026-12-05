@@ -8,6 +8,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 
 import io.opentelemetry.api.trace.Span;
@@ -129,6 +131,25 @@ class OpenTelemetryObserverTest {
         assertThat(span("current").getParentSpanId()).isEqualTo(parent.getSpanContext().getSpanId());
         assertThat(inStep.get()).isEqualTo(span("work").getSpanContext());
         assertThat(inSummary.get()).isEqualTo(span("current").getSpanContext());
+    }
+
+    @Test
+    @DisplayName("Makes the span of a step of a parallel group current on its thread, as a child of the run")
+    void makesParallelCurrent() throws Exception {
+        AtomicReference<SpanContext> inStep = new AtomicReference<>();
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            Pipeline.<String>builder("parallel")
+                    .options(options(observer()))
+                    .parallel(executor, group -> group
+                            .step("work", value -> inStep.set(Span.current().getSpanContext())))
+                    .build()
+                    .run("value");
+
+            assertThat(executor.submit(() -> Span.current().getSpanContext().isValid()).get()).isFalse();
+        }
+
+        assertThat(inStep.get()).isEqualTo(span("work").getSpanContext());
+        assertThat(span("work").getParentSpanId()).isEqualTo(span("parallel").getSpanId());
     }
 
     @Test

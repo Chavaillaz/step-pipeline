@@ -106,6 +106,7 @@ Pipeline<OrderMessage, Order> intake = Pipeline.<OrderMessage>builder("order-int
 | `rule(name, consumer)`             | Verifies the value, throwing a `RejectedException` to refuse it                    |
 | `check(name, predicate, reason)`   | Verifies a condition, refusing the value with the reason given when it fails       |
 | `rules(list, name, applier)`       | Declares a rule for each element of a list, such as the rule beans of an application |
+| `parallel(executor, group)`        | Runs the steps of a group at once, see [Parallel steps](#parallel-steps)           |
 | `when(predicate)`                  | Skips the steps the previous call declared unless the condition holds              |
 
 The rules of an application become steps of their own:
@@ -229,6 +230,48 @@ body, `run.attribute(...)` and `run.note(...)` record on the step running, or on
 
 While a synchronous step runs, MDC holds `pipeline.name`, `pipeline.key` and `pipeline.step`, so that the lines its
 code still logs are tied to its run.
+
+### Parallel steps
+
+Steps not depending on each other, such as calls to other services, run at once in a group on an executor, which
+takes as long as its slowest step rather than the sum of them:
+
+```java
+ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();   // shared, closed with the application
+
+Pipeline<OrderMessage, Order> checkout = Pipeline.<OrderMessage>builder("checkout")
+        .key(OrderMessage::id)
+        .map("parse", parser::parse)
+        .parallel(executor, group -> group
+                .check("stock", inventory::hasStock, "out of stock")             // 120 ms
+                .check("fraud", fraud::accepts, "suspected fraud")               // 300 ms
+                .check("credit", credit::covers, "credit limit exceeded"))       // 80 ms
+        .step("persist", repository::save)
+        .build();
+```
+
+```text
+INFO  checkout [ORD-4711] succeeded in 316 ms: ✔ parse 2.0 ms, ✔ stock 120 ms, ✔ fraud 300 ms, ✔ credit 80 ms, ✔ persist 14 ms
+```
+
+- **Each step is given the value**, which passes on unchanged once all of them ended: the steps of a group must not
+  depend on each other, and the value has to be safe to read from several threads.
+- **The summary lists them in the order declared**, each timed from the start of the group, its wait for a thread of
+  the executor included.
+- **A step sees on its thread what it would see on the thread of the run**: itself through `StepContext.current()`,
+  its span or observation, child of the run, and the MDC of the thread of the run with its own `pipeline.step`.
+- **A step failing or rejecting the value lets the others end**: the run then fails with the first failure in their
+  order, or else stops as the rejection policy has it, reporting every rejection of the group. A step runs whatever
+  the others give, so a check guarding an action goes before the group rather than in it.
+- **`when(...)`** conditions the step before it in a group, and the whole group after `parallel(...)`, verified on the
+  thread of the run before the steps start.
+- **Interrupted while it waits**, the thread of the run cancels the steps still running, interrupting them, and the
+  run fails with the `InterruptedException`.
+- **The executor runs every step it accepts**, as the run waits for all of them: a step it refuses, such as when shut
+  down, fails, while one it dropped silently would never end.
+
+Reactor, Mutiny and `CompletableFuture` pipelines run steps at once in their body instead, such as with `Mono.zip` or
+`thenCombine`.
 
 ### The summary
 

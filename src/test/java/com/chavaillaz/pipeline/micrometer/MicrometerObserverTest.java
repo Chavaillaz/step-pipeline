@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 
 import io.micrometer.common.KeyValue;
@@ -118,6 +120,27 @@ class MicrometerObserverTest {
 
         assertThat(current.get()).isNotNull();
         assertThat(current.get().getContextView()).isSameAs(recorder.stopped("work"));
+    }
+
+    @Test
+    @DisplayName("Makes the observation of a step of a parallel group current on its thread, as a child of the run")
+    void makesParallelCurrent() throws Exception {
+        AtomicReference<Observation> current = new AtomicReference<>();
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            Pipeline.<String>builder("parallel")
+                    .options(options(MicrometerObserver.of(registry)))
+                    .parallel(executor, group -> group
+                            .step("work", value -> current.set(registry.getCurrentObservation())))
+                    .build()
+                    .run("value");
+
+            assertThat(executor.submit(registry::getCurrentObservation).get()).isNull();
+        }
+
+        assertThat(current.get()).isNotNull();
+        assertThat(current.get().getContextView()).isSameAs(recorder.stopped("work"));
+        assertThat(recorder.stopped("work").getParentObservation().getContextView())
+                .isSameAs(recorder.stopped("parallel"));
     }
 
     @Test
