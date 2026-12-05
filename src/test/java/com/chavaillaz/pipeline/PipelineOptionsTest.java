@@ -2,6 +2,7 @@ package com.chavaillaz.pipeline;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -93,6 +94,13 @@ class PipelineOptionsTest {
                 .containsExactly("✔", "✘", "⚠", "○", "·", "⊘");
         assertThat(StepOutcome.values()).extracting(Symbols.ASCII::of)
                 .containsExactly("+", "x", "!", "-", ".", "/");
+    }
+
+    @Test
+    @DisplayName("Refuses a missing symbol, rather than failing each summary showing it")
+    void refusesMissingSymbol() {
+        assertThatNullPointerException().isThrownBy(() -> new Symbols("+", "x", "!", "-", ".", null))
+                .withMessage("cancelled");
     }
 
 }

@@ -1,5 +1,7 @@
 package com.chavaillaz.pipeline.summary;
 
+import static java.util.Objects.requireNonNull;
+
 import com.chavaillaz.pipeline.StepOutcome;
 
 /**
@@ -25,6 +27,18 @@ public record Symbols(String succeeded, String rejected, String failed, String s
      * / cancelled.
      */
     public static final Symbols ASCII = new Symbols("+", "x", "!", "-", ".", "/");
+
+    /**
+     * Creates the symbols, refusing a missing one, which would fail each summary showing it.
+     */
+    public Symbols {
+        requireNonNull(succeeded, "succeeded");
+        requireNonNull(rejected, "rejected");
+        requireNonNull(failed, "failed");
+        requireNonNull(skipped, "skipped");
+        requireNonNull(notRun, "notRun");
+        requireNonNull(cancelled, "cancelled");
+    }
 
     /**
      * Gives the symbol of an outcome.
