@@ -224,7 +224,8 @@ A step says more than whether it worked through the context of the step running,
 - **Attributes** are shown next to the step in the summary, written as fields of the summary event, and added to the
   span of the step.
 - **Notes** are the breadcrumbs a step would otherwise log for troubleshooting: kept with the step, they are only
-  formatted and shown in the summary of a run that did not succeed, at no cost when it succeeds.
+  formatted and shown in the summary of a run that did not succeed, at no cost when it succeeds. An exception given
+  last, as to a log line, is described after the message: `cache unavailable: IOException: Connection refused`.
 
 `StepContext.current()` gives the step running on the thread, so that a service a step calls reaches it too. In a
 body, `run.attribute(...)` and `run.note(...)` record on the step running, or on the run outside of a step.

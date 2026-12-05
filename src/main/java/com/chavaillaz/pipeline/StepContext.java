@@ -51,7 +51,8 @@ public interface StepContext {
      * breadcrumbs a step would otherwise log for troubleshooting, at no cost when the run succeeds.
      *
      * @param pattern   The message, with a {@code {}} placeholder for each argument, as SLF4J formats it
-     * @param arguments The values replacing the placeholders
+     * @param arguments The values replacing the placeholders, an exception given last without placeholder being
+     *                  described after the message
      * @return This context
      */
     StepContext note(String pattern, @Nullable Object... arguments);
