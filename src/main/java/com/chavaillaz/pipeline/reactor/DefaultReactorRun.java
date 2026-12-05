@@ -68,7 +68,7 @@ final class DefaultReactorRun implements ReactorRun {
                 return Mono.just(Boolean.TRUE);
             }
             record.reject(reason);
-            return record.continuesRun() ? Mono.just(Boolean.FALSE) : Mono.error(record.stopRun());
+            return record.continuesRun() ? Mono.just(Boolean.FALSE) : Mono.error(journal.stop(reason));
         });
     }
 

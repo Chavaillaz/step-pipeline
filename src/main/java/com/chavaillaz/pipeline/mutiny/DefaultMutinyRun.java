@@ -70,7 +70,7 @@ final class DefaultMutinyRun implements MutinyRun {
             record.reject(reason);
             return record.continuesRun()
                     ? Uni.createFrom().item(Boolean.FALSE)
-                    : Uni.createFrom().failure(record.stopRun());
+                    : Uni.createFrom().failure(journal.stop(reason));
         });
         return checked.onItem().transform(Boolean.TRUE::equals);
     }

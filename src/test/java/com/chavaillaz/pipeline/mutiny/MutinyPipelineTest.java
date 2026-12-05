@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
@@ -326,15 +327,22 @@ class MutinyPipelineTest {
         }
 
         @Test
-        @DisplayName("Emits whether a check holds")
+        @DisplayName("Emits whether a check holds, and fails with its reason when it does not")
         void emitsCheck() {
-            MutinyPipeline<Integer, Boolean> pipeline = MutinyPipeline.<Integer>builder("check")
+            MutinyPipeline<Integer, Boolean> continuing = MutinyPipeline.<Integer>builder("continuing")
                     .options(options)
                     .onRejection(RejectionPolicy.CONTINUE)
                     .body((input, run) -> run.check("positive", () -> input > 0, "must be positive"));
+            AtomicReference<Throwable> seen = new AtomicReference<>();
+            MutinyPipeline<Integer, Boolean> stopping = MutinyPipeline.<Integer>builder("stopping")
+                    .options(options)
+                    .body((input, run) -> run.check("positive", () -> input > 0, "must be positive")
+                            .onFailure().invoke(seen::set));
 
-            subscribe(pipeline.run(1)).awaitItem().assertItem(true);
-            assertThat(pipeline.evaluate(-1).await().indefinitely().outcome()).isEqualTo(Outcome.REJECTED);
+            subscribe(continuing.run(1)).awaitItem().assertItem(true);
+            assertThat(continuing.evaluate(-1).await().indefinitely().outcome()).isEqualTo(Outcome.REJECTED);
+            assertThat(stopping.evaluate(-1).await().indefinitely().outcome()).isEqualTo(Outcome.REJECTED);
+            assertThat(seen.get()).isInstanceOf(RejectedException.class).hasMessage("must be positive");
         }
 
         @Test

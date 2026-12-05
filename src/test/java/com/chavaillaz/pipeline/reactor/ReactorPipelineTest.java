@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -417,17 +418,26 @@ class ReactorPipelineTest {
         }
 
         @Test
-        @DisplayName("Emits whether a check holds")
+        @DisplayName("Emits whether a check holds, and fails with its reason when it does not")
         void emitsCheck() {
-            ReactorPipeline<Integer, Boolean> pipeline = ReactorPipeline.<Integer>builder("check")
+            ReactorPipeline<Integer, Boolean> continuing = ReactorPipeline.<Integer>builder("continuing")
                     .options(options)
                     .onRejection(RejectionPolicy.CONTINUE)
                     .body((input, run) -> run.check("positive", () -> input > 0, "must be positive"));
+            AtomicReference<Throwable> seen = new AtomicReference<>();
+            ReactorPipeline<Integer, Boolean> stopping = ReactorPipeline.<Integer>builder("stopping")
+                    .options(options)
+                    .body((input, run) -> run.check("positive", () -> input > 0, "must be positive")
+                            .doOnError(seen::set));
 
-            StepVerifier.create(pipeline.run(1)).expectNext(true).verifyComplete();
-            StepVerifier.create(pipeline.evaluate(-1).map(PipelineResult::outcome))
+            StepVerifier.create(continuing.run(1)).expectNext(true).verifyComplete();
+            StepVerifier.create(continuing.evaluate(-1).map(PipelineResult::outcome))
                     .expectNext(Outcome.REJECTED)
                     .verifyComplete();
+            StepVerifier.create(stopping.evaluate(-1).map(PipelineResult::outcome))
+                    .expectNext(Outcome.REJECTED)
+                    .verifyComplete();
+            assertThat(seen.get()).isInstanceOf(RejectedException.class).hasMessage("must be positive");
         }
 
         @Test
