@@ -88,9 +88,9 @@ final class Observers {
     }
 
     /**
-     * Opens the scopes of several observations, closed in the reverse order.
+     * Combines the scopes of several observations made current into one, closing them in the reverse order.
      */
-    private static ObservationScope open(List<ObservationScope> opened) {
+    private static ObservationScope combine(List<ObservationScope> opened) {
         return () -> {
             for (int i = opened.size() - 1; i >= 0; i--) {
                 ObservationScope scope = opened.get(i);
@@ -120,7 +120,7 @@ final class Observers {
             for (RunObservation observation : observations) {
                 opened.add(Guard.get("make the run current", observation::makeCurrent, ObservationScope.noop()));
             }
-            return open(opened);
+            return combine(opened);
         }
 
         @Override
@@ -140,7 +140,7 @@ final class Observers {
             for (StepObservation observation : observations) {
                 opened.add(Guard.get("make the step current", observation::makeCurrent, ObservationScope.noop()));
             }
-            return open(opened);
+            return combine(opened);
         }
 
         @Override
