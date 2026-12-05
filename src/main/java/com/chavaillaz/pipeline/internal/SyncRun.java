@@ -1,5 +1,7 @@
 package com.chavaillaz.pipeline.internal;
 
+import static java.util.Objects.requireNonNull;
+
 import org.jspecify.annotations.Nullable;
 
 import com.chavaillaz.pipeline.PipelineRun;
@@ -37,6 +39,7 @@ public final class SyncRun implements PipelineRun {
 
     @Override
     public <T extends @Nullable Object, E extends Exception> T step(String name, StepSupplier<T, E> step) throws E {
+        requireNonNull(step, "step");
         StepRecord record = begin(name, StepKind.ACTION);
         ObservationScope scope = record.enter();
         try {
@@ -53,6 +56,7 @@ public final class SyncRun implements PipelineRun {
 
     @Override
     public <E extends Exception> void step(String name, StepAction<E> step) throws E {
+        requireNonNull(step, "step");
         StepRecord record = begin(name, StepKind.ACTION);
         ObservationScope scope = record.enter();
         try {
@@ -68,6 +72,7 @@ public final class SyncRun implements PipelineRun {
 
     @Override
     public <E extends Exception> void rule(String name, StepAction<E> rule) throws E {
+        requireNonNull(rule, "rule");
         StepRecord record = begin(name, StepKind.RULE);
         ObservationScope scope = record.enter();
         try {
@@ -85,6 +90,8 @@ public final class SyncRun implements PipelineRun {
 
     @Override
     public <E extends Exception> boolean check(String name, StepCondition<E> condition, String reason) throws E {
+        requireNonNull(condition, "condition");
+        requireNonNull(reason, "reason");
         StepRecord record = begin(name, StepKind.RULE);
         boolean holds;
         ObservationScope scope = record.enter();

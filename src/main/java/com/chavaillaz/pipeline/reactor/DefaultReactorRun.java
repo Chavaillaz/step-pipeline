@@ -1,5 +1,7 @@
 package com.chavaillaz.pipeline.reactor;
 
+import static java.util.Objects.requireNonNull;
+
 import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
@@ -59,6 +61,8 @@ final class DefaultReactorRun implements ReactorRun {
     @Override
     public Mono<Boolean> check(String name, StepCondition<?> condition, String reason) {
         RunSettings.requireName(name, "check");
+        requireNonNull(condition, "condition");
+        requireNonNull(reason, "reason");
         return ReactorSteps.record(journal, name, StepKind.RULE, record -> {
             if (condition.test()) {
                 return Mono.just(Boolean.TRUE);

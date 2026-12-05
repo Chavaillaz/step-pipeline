@@ -1,5 +1,7 @@
 package com.chavaillaz.pipeline.mutiny;
 
+import static java.util.Objects.requireNonNull;
+
 import java.util.function.Function;
 
 import io.smallrye.mutiny.Uni;
@@ -59,6 +61,8 @@ final class DefaultMutinyRun implements MutinyRun {
     @Override
     public Uni<Boolean> check(String name, StepCondition<?> condition, String reason) {
         RunSettings.requireName(name, "check");
+        requireNonNull(condition, "condition");
+        requireNonNull(reason, "reason");
         Uni<@Nullable Boolean> checked = MutinySteps.record(journal, name, StepKind.RULE, record -> {
             if (condition.test()) {
                 return Uni.createFrom().item(Boolean.TRUE);

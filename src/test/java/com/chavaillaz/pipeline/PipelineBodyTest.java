@@ -188,6 +188,16 @@ class PipelineBodyTest {
     }
 
     @Test
+    @DisplayName("Refuses a check without reason when called, rather than rejecting without one")
+    void refusesCheckWithoutReason() {
+        Pipeline<String, Boolean> pipeline = Pipeline.<String>builder("unexplained")
+                .options(options)
+                .body((input, run) -> run.check("credit", () -> false, null));
+
+        assertThatThrownBy(() -> pipeline.run("value")).isInstanceOf(NullPointerException.class).hasMessage("reason");
+    }
+
+    @Test
     @DisplayName("Fails at the step whose exception the body wrapped in another one")
     void failsAtWrappedStep() {
         Pipeline<String, String> pipeline = Pipeline.<String>builder("wrapped")

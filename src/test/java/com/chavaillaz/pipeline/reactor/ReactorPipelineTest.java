@@ -431,6 +431,16 @@ class ReactorPipelineTest {
         }
 
         @Test
+        @DisplayName("Refuses a check without reason when called, rather than rejecting without one")
+        void refusesCheckWithoutReason() {
+            ReactorPipeline<String, Boolean> pipeline = ReactorPipeline.<String>builder("unexplained")
+                    .options(options)
+                    .body((input, run) -> run.check("credit", () -> false, null));
+
+            StepVerifier.create(pipeline.run("value")).verifyErrorMessage("reason");
+        }
+
+        @Test
         @DisplayName("Records the steps a chain runs concurrently")
         void recordsConcurrentSteps() {
             ReactorPipeline<String, Integer> pipeline = ReactorPipeline.<String>builder("zip")

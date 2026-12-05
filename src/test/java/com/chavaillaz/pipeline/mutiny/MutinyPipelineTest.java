@@ -338,6 +338,16 @@ class MutinyPipelineTest {
         }
 
         @Test
+        @DisplayName("Refuses a check without reason when called, rather than rejecting without one")
+        void refusesCheckWithoutReason() {
+            MutinyPipeline<String, Boolean> pipeline = MutinyPipeline.<String>builder("unexplained")
+                    .options(options)
+                    .body((input, run) -> run.check("credit", () -> false, null));
+
+            subscribe(pipeline.run("value")).awaitFailure().assertFailedWith(NullPointerException.class, "reason");
+        }
+
+        @Test
         @DisplayName("Fails a run whose body throws while building its chain")
         void failsBuilding() {
             MutinyPipeline<String, String> pipeline = MutinyPipeline.<String>builder("broken")
