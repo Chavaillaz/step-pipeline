@@ -75,6 +75,21 @@ class SummaryTextTest {
     }
 
     @Test
+    @DisplayName("Indents the steps of a nested run under its step in a list")
+    void nestsList() {
+        PipelineOptions options = PipelineOptions.builder().format(SummaryFormat.LIST).build();
+
+        assertThat(SummaryText.render(intake(validation()), options)).isEqualTo("""
+                order-intake [ORD-1] rejected by validate/amount in 5.0 ms
+                  ✔ parse 2.0 ms
+                  ✘ validate 3.0 ms (rules=3)
+                    ✔ currency 1.0 ms
+                    ✘ amount 1.0 ms (amount must be positive)
+                    · limit
+                  · persist""");
+    }
+
+    @Test
     @DisplayName("Aligns the columns of a table whose symbols differ in width")
     void alignsSymbols() {
         PipelineOptions options = PipelineOptions.builder()

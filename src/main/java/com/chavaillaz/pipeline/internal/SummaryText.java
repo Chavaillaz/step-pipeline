@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
 
@@ -16,10 +17,10 @@ import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepOutcome;
 import com.chavaillaz.pipeline.StepResult;
-import com.chavaillaz.pipeline.summary.SummaryFormat;
 
 /**
- * Writes the summary of a run as text, the steps of a run nested in a step within brackets after it:
+ * Writes the summary of a run as text, the steps of a run nested in a step within brackets after it on one line, or
+ * indented under it on lines of their own:
  * <pre>
  * order-intake [ORD-4712] rejected by validate in 4.1 ms: ✔ parse 2.0 ms, ✘ validate 0.1 ms (amount must be positive), · persist
  * order-intake [ORD-4713] rejected by checks/amount in 4.3 ms: ✔ parse 2.0 ms, ✘ checks 0.3 ms [✘ amount 0.1 ms (amount must be positive)], · persist
@@ -60,12 +61,11 @@ public final class SummaryText {
         if (items.isEmpty()) {
             return text.toString();
         }
-        if (options.format() == SummaryFormat.TABLE) {
-            return table(text, items);
-        }
-        return text.append(": ")
-                .append(items.stream().map(Item::inline).collect(joining(", ")))
-                .toString();
+        return switch (options.format()) {
+            case LINE -> text.append(": ").append(items.stream().map(Item::inline).collect(joining(", "))).toString();
+            case LIST -> list(text, rows(items));
+            case TABLE -> table(text, rows(items));
+        };
     }
 
     /**
@@ -208,22 +208,33 @@ public final class SummaryText {
         return value.substring(0, end) + ELLIPSIS;
     }
 
-    private static String table(StringBuilder text, List<Item> items) {
+    /**
+     * Lists the items as lines, each followed by the items nested in it, indented.
+     */
+    private static List<Row> rows(List<Item> items) {
         List<Row> rows = new ArrayList<>();
         rows(items, "", rows);
-        int symbolWidth = rows.stream()
-                .mapToInt(row -> row.item().symbol().length())
-                .max()
-                .orElse(0);
-        int labelWidth = rows.stream()
-                .mapToInt(row -> row.indent().length() + row.item().label().length())
-                .max()
-                .orElse(0);
-        int durationWidth = rows.stream()
-                .map(Row::item)
-                .mapToInt(item -> item.duration() == null ? 0 : item.duration().length())
-                .max()
-                .orElse(0);
+        return rows;
+    }
+
+    private static void rows(List<Item> items, String indent, List<Row> rows) {
+        for (Item item : items) {
+            rows.add(new Row(indent, item));
+            rows(item.nested(), indent + "  ", rows);
+        }
+    }
+
+    private static String list(StringBuilder text, List<Row> rows) {
+        for (Row row : rows) {
+            text.append("\n  ").append(row.indent()).append(row.item().entry());
+        }
+        return text.toString();
+    }
+
+    private static String table(StringBuilder text, List<Row> rows) {
+        int symbolWidth = width(rows, row -> row.item().symbol());
+        int labelWidth = width(rows, row -> row.indent() + row.item().label());
+        int durationWidth = width(rows, row -> row.item().duration());
         for (Row row : rows) {
             Item item = row.item();
             StringBuilder line = new StringBuilder("  ")
@@ -243,13 +254,14 @@ public final class SummaryText {
     }
 
     /**
-     * Lists the items of a table, each followed by the items nested in it, indented.
+     * Gives the width of a column: the length of its longest value.
      */
-    private static void rows(List<Item> items, String indent, List<Row> rows) {
-        for (Item item : items) {
-            rows.add(new Row(indent, item));
-            rows(item.nested(), indent + "  ", rows);
-        }
+    private static int width(List<Row> rows, Function<Row, @Nullable String> column) {
+        return rows.stream()
+                .map(column)
+                .mapToInt(value -> value == null ? 0 : value.length())
+                .max()
+                .orElse(0);
     }
 
     private static String pad(String value, int width, boolean left) {
@@ -263,7 +275,10 @@ public final class SummaryText {
     private record Item(String symbol, String label, @Nullable String duration, @Nullable String details,
                         List<Item> nested) {
 
-        String inline() {
+        /**
+         * Writes the item without the items nested in it: {@code ✘ amount 0.1 ms (amount must be positive)}.
+         */
+        String entry() {
             StringBuilder text = new StringBuilder(symbol).append(' ').append(label);
             if (duration != null) {
                 text.append(' ').append(duration);
@@ -271,16 +286,23 @@ public final class SummaryText {
             if (details != null) {
                 text.append(" (").append(details).append(')');
             }
-            if (!nested.isEmpty()) {
-                text.append(" [").append(nested.stream().map(Item::inline).collect(joining(", "))).append(']');
-            }
             return text.toString();
+        }
+
+        /**
+         * Writes the item followed by the items nested in it, within brackets.
+         */
+        String inline() {
+            if (nested.isEmpty()) {
+                return entry();
+            }
+            return entry() + " [" + nested.stream().map(Item::inline).collect(joining(", ")) + "]";
         }
 
     }
 
     /**
-     * An item as a line of a table, indented as deep as it is nested.
+     * An item as a line of a list or a table, indented as deep as it is nested.
      */
     private record Row(String indent, Item item) {
     }

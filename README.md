@@ -293,7 +293,7 @@ WARN  order-intake [ORD-4712] rejected by validate/amount in 2.4 ms: ✔ parse 2
 ```
 
 - **The nested run gives the next steps its value**, and writes no summary of its own: its report is the `nested()`
-  of the `StepResult` of its step, and a table indents its steps under the step.
+  of the `StepResult` of its step, and a list or a table indents its steps under the step.
 - **Its rejection rejects the step** with its reasons, and stops the run. Its failure fails the step, the run then
   failing with its exception as its own.
 - **It runs with its own options**, such as its observers and the exceptions it takes as rejections, the summary
@@ -353,7 +353,7 @@ The options shared by the pipelines set how their summaries are written:
 PipelineOptions options = PipelineOptions.builder()
         .level(Outcome.SUCCEEDED, Level.DEBUG)          // keeps only the problems in production
         .slowRun(Duration.ofSeconds(1), Level.WARN)     // a run longer than a second is logged at WARN at least
-        .format(SummaryFormat.TABLE)                    // a line per step rather than the steps on one line
+        .format(SummaryFormat.TABLE)                    // a line per step in columns, LIST without them
         .collapseSteps(true)                            // "✔ 38 steps 12 ms" rather than each of them
         .symbols(Symbols.ASCII)                         // + x ! - . / for a log pipeline that mangles Unicode
         .fieldPrefix("pipeline.")                       // the prefix of the fields, empty for none
@@ -367,6 +367,10 @@ WARN  order-validation rejected by iban in 9.0 ms
   ✘ iban      <0.1 ms  checksum mismatch
   · 16 steps
 ```
+
+`SummaryFormat.LIST` writes each step on a line of its own without columns, such as
+`✘ iban <0.1 ms (checksum mismatch)`, which reads the same in a proportional font, where those of a table no longer
+line up.
 
 A `SummaryWriter` given to `summaryWriter(...)` replaces the summary logged, such as to send the `RunReport` of each
 run elsewhere.
