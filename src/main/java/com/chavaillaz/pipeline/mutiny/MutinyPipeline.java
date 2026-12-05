@@ -5,6 +5,7 @@ import static java.util.Objects.requireNonNull;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import io.smallrye.mutiny.Uni;
 import org.jspecify.annotations.Nullable;
@@ -103,8 +104,30 @@ public final class MutinyPipeline<I extends @Nullable Object, O extends @Nullabl
      * @return The run
      */
     public Uni<PipelineResult<O>> evaluate(I input) {
+        return evaluate(input, () -> settings.start(input));
+    }
+
+    /**
+     * Gives the run of the pipeline within a step of another run, which reports the run in place of its summary. It
+     * emits the value produced, or fails as the step ends: rejected by the run, which stops the other, or with the
+     * exception the run failed with.
+     *
+     * @param step  The step running the pipeline
+     * @param input The input of the run
+     * @return The run
+     */
+    Uni<O> runWithin(StepRecord step, I input) {
+        Uni<PipelineResult<O>> run = evaluate(input, () -> settings.startWithin(step, input));
+        return run.onItem().transformToUni(result -> switch (result) {
+            case PipelineResult.Succeeded<O> succeeded -> Uni.createFrom().item(succeeded.value());
+            case PipelineResult.Rejected<O> rejected -> Uni.createFrom().failure(step.rejectedBy(rejected));
+            case PipelineResult.Failed<O> failed -> Uni.createFrom().failure(failed.error());
+        });
+    }
+
+    private Uni<PipelineResult<O>> evaluate(I input, Supplier<RunJournal> start) {
         return Uni.createFrom().deferred(() -> {
-            RunJournal journal = settings.start(input);
+            RunJournal journal = start.get();
             Uni<O> execution;
             ObservationScope scope = journal.enter();
             try {
@@ -261,6 +284,22 @@ public final class MutinyPipeline<I extends @Nullable Object, O extends @Nullabl
                                                                   StepFunction<? super O, ? extends Uni<? extends R>> step) {
             StepFunction<@Nullable Object, Uni<@Nullable Object>> function = Erased.of(requireNonNull(step, "step"));
             return add(name, StepKind.TRANSFORM, (value, record) -> required(name, function.apply(value)));
+        }
+
+        /**
+         * Adds a step running another pipeline on the value, producing the value the next steps are given. The
+         * nested run writes no summary: the summary of this run shows its steps within this step. Its rejection
+         * rejects this step and stops the run, and its failure fails this step.
+         *
+         * @param name     The name of the step
+         * @param pipeline The pipeline to run
+         * @param <R>      The type of the value it produces
+         * @return The builder
+         */
+        public <R extends @Nullable Object> Builder<I, R> pipeline(String name,
+                                                                   MutinyPipeline<? super O, ? extends R> pipeline) {
+            MutinyPipeline<@Nullable Object, @Nullable Object> nested = Erased.of(requireNonNull(pipeline, "pipeline"));
+            return add(name, StepKind.TRANSFORM, (value, record) -> nested.runWithin(record, value));
         }
 
         /**

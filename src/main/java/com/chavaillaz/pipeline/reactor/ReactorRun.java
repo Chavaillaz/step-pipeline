@@ -89,6 +89,20 @@ public interface ReactorRun {
     Mono<Boolean> check(String name, StepCondition<?> condition, String reason);
 
     /**
+     * Records a step running another pipeline at each subscription, whose steps the summary of this run shows within
+     * it, the nested run writing no summary of its own. A rejection of the nested run rejects the step and stops
+     * this run with a {@link RejectedException}, and its failure fails the step with the exception it failed with.
+     *
+     * @param name     The name of the step
+     * @param pipeline The pipeline to run
+     * @param input    The input of the nested run
+     * @param <T>      The type of the input
+     * @param <R>      The type of the value the nested run produces
+     * @return The publisher of the step, emitting the value the nested run produced
+     */
+    <T, R> Mono<R> pipeline(String name, ReactorPipeline<T, R> pipeline, T input);
+
+    /**
      * Records a step the body chose not to run.
      *
      * @param name The name of the step

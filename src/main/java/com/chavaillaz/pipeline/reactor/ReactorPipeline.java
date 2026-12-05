@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 import org.reactivestreams.Publisher;
@@ -109,8 +110,29 @@ public final class ReactorPipeline<I, O> {
      * @return The run
      */
     public Mono<PipelineResult<O>> evaluate(I input) {
+        return evaluate(input, () -> settings.start(input));
+    }
+
+    /**
+     * Gives the run of the pipeline within a step of another run, which reports the run in place of its summary. It
+     * emits the value produced, or fails as the step ends: rejected by the run, which stops the other, or with the
+     * exception the run failed with.
+     *
+     * @param step  The step running the pipeline
+     * @param input The input of the run
+     * @return The run, completing empty when a body produced no value
+     */
+    Mono<O> runWithin(StepRecord step, I input) {
+        return evaluate(input, () -> settings.startWithin(step, input)).flatMap(result -> switch (result) {
+            case PipelineResult.Succeeded<O> succeeded -> Mono.justOrEmpty(succeeded.value());
+            case PipelineResult.Rejected<O> rejected -> Mono.error(step.rejectedBy(rejected));
+            case PipelineResult.Failed<O> failed -> Mono.error(failed.error());
+        });
+    }
+
+    private Mono<PipelineResult<O>> evaluate(I input, Supplier<RunJournal> start) {
         return Mono.defer(() -> {
-            RunJournal journal = settings.start(input);
+            RunJournal journal = start.get();
             Mono<O> execution;
             ObservationScope scope = journal.enter();
             try {
@@ -268,6 +290,22 @@ public final class ReactorPipeline<I, O> {
         public <R> Builder<I, R> flatMap(String name, StepFunction<? super O, ? extends Mono<? extends R>> step) {
             StepFunction<Object, Mono<Object>> function = Erased.of(requireNonNull(step, "step"));
             return add(name, StepKind.TRANSFORM, (value, record) -> required(name, function.apply(value)));
+        }
+
+        /**
+         * Adds a step running another pipeline on the value, producing the value the next steps are given. The
+         * nested run writes no summary: the summary of this run shows its steps within this step. Its rejection
+         * rejects this step and stops the run, and its failure fails this step, as does a nested body completing
+         * empty.
+         *
+         * @param name     The name of the step
+         * @param pipeline The pipeline to run
+         * @param <R>      The type of the value it produces
+         * @return The builder
+         */
+        public <R> Builder<I, R> pipeline(String name, ReactorPipeline<? super O, ? extends R> pipeline) {
+            ReactorPipeline<Object, Object> nested = Erased.of(requireNonNull(pipeline, "pipeline"));
+            return add(name, StepKind.TRANSFORM, (value, record) -> required(name, nested.runWithin(record, value)));
         }
 
         /**

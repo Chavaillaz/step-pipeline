@@ -73,6 +73,13 @@ final class DefaultReactorRun implements ReactorRun {
     }
 
     @Override
+    public <T, R> Mono<R> pipeline(String name, ReactorPipeline<T, R> pipeline, T input) {
+        RunSettings.requireName(name, "step");
+        requireNonNull(pipeline, "pipeline");
+        return ReactorSteps.record(journal, name, StepKind.ACTION, record -> pipeline.runWithin(record, input));
+    }
+
+    @Override
     public void skip(String name) {
         journal.skip(RunSettings.requireName(name, "step"));
     }

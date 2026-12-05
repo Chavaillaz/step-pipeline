@@ -295,7 +295,7 @@ WARN  order-intake [ORD-4712] rejected by validate/amount in 2.4 ms: ✔ parse 2
 - **The nested run gives the next steps its value**, and writes no summary of its own: its report is the `nested()`
   of the `StepResult` of its step, and a table indents its steps under the step.
 - **Its rejection rejects the step** with its reasons, and stops the run. Its failure fails the step, the run then
-  throwing its exception as its own.
+  failing with its exception as its own.
 - **It runs with its own options**, such as its observers and the exceptions it takes as rejections, the summary
   being written as the options of the outer run have it.
 - **Its steps carry their path** in the field `pipeline.step` of MDC, such as `validate/amount`, along with the name
@@ -303,7 +303,9 @@ WARN  order-intake [ORD-4712] rejected by validate/amount in 2.4 ms: ✔ parse 2
 - **Its span is a child of its step**, and the spans of its steps children of its own.
 
 A body runs one through `run.pipeline(name, pipeline, input)`, and a group of parallel steps through
-`pipeline(name, pipeline)`.
+`pipeline(name, pipeline)`. Reactor, Mutiny and `CompletableFuture` pipelines nest one of their own kind through
+`pipeline(name, pipeline)` and `run.pipeline(name, pipeline, input)` as well, the nested run being cancelled with its
+step.
 
 ### The summary
 

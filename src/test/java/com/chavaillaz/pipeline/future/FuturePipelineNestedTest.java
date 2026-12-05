@@ -1,0 +1,230 @@
+package com.chavaillaz.pipeline.future;
+
+import static com.chavaillaz.pipeline.StepOutcome.CANCELLED;
+import static com.chavaillaz.pipeline.StepOutcome.FAILED;
+import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
+import static com.chavaillaz.pipeline.StepOutcome.REJECTED;
+import static com.chavaillaz.pipeline.StepOutcome.SUCCEEDED;
+import static java.util.concurrent.CompletableFuture.completedFuture;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.assertj.core.api.Assertions.entry;
+import static org.assertj.core.api.Assertions.tuple;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
+
+import com.chavaillaz.pipeline.ManualTicker;
+import com.chavaillaz.pipeline.Outcome;
+import com.chavaillaz.pipeline.PipelineOptions;
+import com.chavaillaz.pipeline.RecordingWriter;
+import com.chavaillaz.pipeline.RejectedException;
+import com.chavaillaz.pipeline.RunReport;
+import com.chavaillaz.pipeline.StepResult;
+
+@DisplayName("Future pipeline nesting another")
+class FuturePipelineNestedTest {
+
+    final ManualTicker ticker = new ManualTicker();
+    final RecordingWriter writer = new RecordingWriter();
+    final PipelineOptions options = writer.options(ticker);
+
+    final FuturePipeline<Integer, Integer> validation = FuturePipeline.<Integer>builder("order-validation")
+            .options(options)
+            .check("currency", amount -> true, "unknown currency")
+            .check("amount", amount -> amount > 0, "amount must be positive")
+            .map("scale", amount -> amount * 10)
+            .build();
+
+    static List<Object> outcomes(@Nullable RunReport report) {
+        assertThat(report).isNotNull();
+        return report.steps().stream()
+                .map(step -> (Object) tuple(step.name(), step.outcome()))
+                .toList();
+    }
+
+    static StepResult step(RunReport report, String name) {
+        return report.steps().stream()
+                .filter(step -> step.name().equals(name))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    /**
+     * Waits for a future to fail, and gives the exception it failed with.
+     */
+    static Throwable failure(CompletableFuture<?> future) {
+        Throwable thrown = catchThrowable(future::join);
+        return thrown instanceof CompletionException completion ? completion.getCause() : thrown;
+    }
+
+    FuturePipeline<String, Integer> intake(FuturePipeline<Integer, Integer> nested) {
+        return FuturePipeline.<String>builder("order-intake")
+                .options(options)
+                .key(value -> "ORD-" + value)
+                .map("parse", Integer::parseInt)
+                .pipeline("validate", nested)
+                .map("persist", amount -> amount + 1)
+                .build();
+    }
+
+    @Nested
+    @DisplayName("Declared")
+    class Declared {
+
+        @Test
+        @DisplayName("Gives the next steps the value of the nested run, whose report its step carries")
+        void runsNested() {
+            assertThat(intake(validation).run("4")).isCompletedWithValue(41);
+
+            RunReport report = writer.single();
+            assertThat(outcomes(report)).containsExactly(
+                    tuple("parse", SUCCEEDED), tuple("validate", SUCCEEDED), tuple("persist", SUCCEEDED));
+            assertThat(outcomes(step(report, "validate").nested())).containsExactly(
+                    tuple("currency", SUCCEEDED), tuple("amount", SUCCEEDED), tuple("scale", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Rejects its step with the reasons of the nested run, which stops the run")
+        void rejects() {
+            assertThat(failure(intake(validation).run("-5")))
+                    .isInstanceOf(RejectedException.class)
+                    .hasMessage("order-intake [ORD--5] rejected by validate/amount: amount must be positive");
+
+            RunReport report = writer.single();
+            assertThat(report.outcome()).isEqualTo(Outcome.REJECTED);
+            assertThat(outcomes(report)).containsExactly(
+                    tuple("parse", SUCCEEDED), tuple("validate", REJECTED), tuple("persist", NOT_RUN));
+            assertThat(outcomes(step(report, "validate").nested())).containsExactly(
+                    tuple("currency", SUCCEEDED), tuple("amount", REJECTED), tuple("scale", NOT_RUN));
+        }
+
+        @Test
+        @DisplayName("Rejects its step with the exception of a nested run rejecting it, whatever its own options")
+        void rejectsWithException() {
+            IllegalArgumentException blocked = new IllegalArgumentException("blocked customer");
+            FuturePipeline<Integer, Integer> screening = FuturePipeline.<Integer>builder("screening")
+                    .options(options.toBuilder().rejectOn(IllegalArgumentException.class).build())
+                    .flatMap("lookup", amount -> CompletableFuture.<Integer>failedFuture(blocked))
+                    .build();
+
+            assertThat(failure(intake(screening).run("4"))).isSameAs(blocked);
+
+            RunReport report = writer.single();
+            assertThat(report.outcome()).isEqualTo(Outcome.REJECTED);
+            assertThat(step(report, "validate").outcome()).isEqualTo(REJECTED);
+            assertThat(step(report, "validate").error()).isSameAs(blocked);
+            assertThat(step(report, "validate").reason()).isEqualTo("blocked customer");
+        }
+
+        @Test
+        @DisplayName("Fails its step with the exception the nested run failed with")
+        void fails() {
+            IllegalStateException down = new IllegalStateException("service down");
+            FuturePipeline<Integer, Integer> failing = FuturePipeline.<Integer>builder("failing")
+                    .options(options)
+                    .flatMap("call", amount -> CompletableFuture.<Integer>failedFuture(down))
+                    .build();
+
+            assertThat(failure(intake(failing).run("4"))).isSameAs(down);
+
+            RunReport report = writer.single();
+            assertThat(report.outcome()).isEqualTo(Outcome.FAILED);
+            assertThat(step(report, "validate").error()).isSameAs(down);
+            assertThat(outcomes(step(report, "validate").nested())).containsExactly(tuple("call", FAILED));
+        }
+
+        @Test
+        @DisplayName("Cancels the nested run with its step, the nested steps left not starting")
+        void cancels() {
+            CompletableFuture<Integer> lookup = new CompletableFuture<>();
+            AtomicBoolean checked = new AtomicBoolean();
+            FuturePipeline<Integer, Integer> waiting = FuturePipeline.<Integer>builder("waiting")
+                    .options(options)
+                    .flatMap("lookup", amount -> lookup)
+                    .step("check", amount -> {
+                        checked.set(true);
+                        return completedFuture(null);
+                    })
+                    .build();
+
+            intake(waiting).run("4").cancel(true);
+            lookup.complete(4);
+
+            assertThat(checked).isFalse();
+            RunReport report = writer.single();
+            assertThat(report.outcome()).isEqualTo(Outcome.CANCELLED);
+            assertThat(outcomes(report)).containsExactly(
+                    tuple("parse", SUCCEEDED), tuple("validate", CANCELLED), tuple("persist", NOT_RUN));
+            assertThat(outcomes(step(report, "validate").nested())).containsExactly(
+                    tuple("lookup", CANCELLED), tuple("check", NOT_RUN));
+        }
+
+    }
+
+    @Nested
+    @DisplayName("Body")
+    class Body {
+
+        @Test
+        @DisplayName("Gives the body the value of the nested run, whose report its step carries")
+        void runsNested() {
+            FuturePipeline<String, Integer> intake = FuturePipeline.<String>builder("order-intake")
+                    .options(options)
+                    .body((input, run) -> run.pipeline("validate", validation, Integer.parseInt(input))
+                            .thenApply(amount -> amount + 1));
+
+            assertThat(intake.run("4")).isCompletedWithValue(41);
+
+            RunReport report = writer.single();
+            assertThat(outcomes(report)).containsExactly(tuple("validate", SUCCEEDED));
+            assertThat(outcomes(step(report, "validate").nested())).hasSize(3);
+        }
+
+        @Test
+        @DisplayName("Fails with a rejection of the nested run, which rejects its step")
+        void rejects() {
+            FuturePipeline<String, Integer> intake = FuturePipeline.<String>builder("order-intake")
+                    .options(options)
+                    .body((input, run) -> run.pipeline("validate", validation, Integer.parseInt(input))
+                            .thenCompose(amount -> run.step("persist", () -> completedFuture(amount))));
+
+            assertThat(failure(intake.run("-5")))
+                    .isInstanceOf(RejectedException.class)
+                    .hasMessage("order-intake rejected by validate/amount: amount must be positive");
+            assertThat(outcomes(writer.single())).containsExactly(tuple("validate", REJECTED));
+        }
+
+        @Test
+        @DisplayName("Puts the name and key of the outer run in MDC within the nested run, with the path of its steps")
+        void putsPathInMdc() {
+            Map<String, @Nullable String> fields = new LinkedHashMap<>();
+            FuturePipeline<Integer, Integer> nested = FuturePipeline.<Integer>builder("order-validation")
+                    .options(options)
+                    .body((amount, run) -> run.step("amount", () -> {
+                        fields.put("step", MDC.get("pipeline.step"));
+                        fields.put("name", MDC.get("pipeline.name"));
+                        fields.put("key", MDC.get("pipeline.key"));
+                        return completedFuture(amount);
+                    }));
+
+            assertThat(intake(nested).run("4")).isCompletedWithValue(5);
+
+            assertThat(fields).containsOnly(entry("step", "validate/amount"), entry("name", "order-intake"),
+                    entry("key", "ORD-4"));
+            assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
+        }
+
+    }
+
+}

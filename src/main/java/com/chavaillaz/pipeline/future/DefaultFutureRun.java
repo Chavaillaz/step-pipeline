@@ -68,6 +68,14 @@ final class DefaultFutureRun implements FutureRun {
     }
 
     @Override
+    public <T extends @Nullable Object, R extends @Nullable Object> CompletableFuture<R> pipeline(
+            String name, FuturePipeline<T, R> pipeline, T input) {
+        RunSettings.requireName(name, "step");
+        requireNonNull(pipeline, "pipeline");
+        return FutureSteps.record(journal, name, StepKind.ACTION, record -> pipeline.runWithin(record, input));
+    }
+
+    @Override
     public void skip(String name) {
         journal.skip(RunSettings.requireName(name, "step"));
     }

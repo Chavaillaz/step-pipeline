@@ -76,6 +76,14 @@ final class DefaultMutinyRun implements MutinyRun {
     }
 
     @Override
+    public <T extends @Nullable Object, R extends @Nullable Object> Uni<R> pipeline(
+            String name, MutinyPipeline<T, R> pipeline, T input) {
+        RunSettings.requireName(name, "step");
+        requireNonNull(pipeline, "pipeline");
+        return MutinySteps.record(journal, name, StepKind.ACTION, record -> pipeline.runWithin(record, input));
+    }
+
+    @Override
     public void skip(String name) {
         journal.skip(RunSettings.requireName(name, "step"));
     }

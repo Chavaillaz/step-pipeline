@@ -94,7 +94,7 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
      * @return The future of the run
      */
     public CompletableFuture<O> run(I input) {
-        return start(input, (result, run) -> {
+        return start(settings.start(input), input, (result, run) -> {
             if (result instanceof PipelineResult.Succeeded<O> succeeded) {
                 run.complete(succeeded.value());
             } else {
@@ -113,12 +113,30 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
      * @return The future of the run
      */
     public CompletableFuture<PipelineResult<O>> evaluate(I input) {
-        return start(input, (result, run) -> run.complete(result));
+        return start(settings.start(input), input, (result, run) -> run.complete(result));
+    }
+
+    /**
+     * Starts a run of the pipeline within a step of another run, which reports the run in place of its summary. It
+     * completes with the value produced, or exceptionally as the step ends: rejected by the run, which stops the
+     * other, or with the exception the run failed with.
+     *
+     * @param step  The step running the pipeline
+     * @param input The input of the run
+     * @return The future of the run
+     */
+    CompletableFuture<O> runWithin(StepRecord step, I input) {
+        return start(settings.startWithin(step, input), input, (result, run) -> {
+            switch (result) {
+                case PipelineResult.Succeeded<O> succeeded -> run.complete(succeeded.value());
+                case PipelineResult.Rejected<O> rejected -> run.completeExceptionally(step.rejectedBy(rejected));
+                case PipelineResult.Failed<O> failed -> run.completeExceptionally(failed.error());
+            }
+        });
     }
 
     private <T extends @Nullable Object> CompletableFuture<T> start(
-            I input, BiConsumer<PipelineResult<O>, CompletableFuture<T>> completion) {
-        RunJournal journal = settings.start(input);
+            RunJournal journal, I input, BiConsumer<PipelineResult<O>, CompletableFuture<T>> completion) {
         CompletableFuture<T> run = new CompletableFuture<>();
         // Completed from outside, such as cancelled, the future cancels the run: completed by the run itself, it finds
         // the run ended already, its journal being completed first
@@ -289,6 +307,22 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
                 String name, StepFunction<? super O, ? extends CompletionStage<? extends R>> step) {
             StepFunction<@Nullable Object, CompletionStage<?>> function = Erased.of(requireNonNull(step, "step"));
             return add(name, StepKind.TRANSFORM, (value, record) -> function.apply(value));
+        }
+
+        /**
+         * Adds a step running another pipeline on the value, producing the value the next steps are given. The
+         * nested run writes no summary: the summary of this run shows its steps within this step. Its rejection
+         * rejects this step and stops the run, and its failure fails this step.
+         *
+         * @param name     The name of the step
+         * @param pipeline The pipeline to run
+         * @param <R>      The type of the value it produces
+         * @return The builder
+         */
+        public <R extends @Nullable Object> Builder<I, R> pipeline(String name,
+                                                                   FuturePipeline<? super O, ? extends R> pipeline) {
+            FuturePipeline<@Nullable Object, @Nullable Object> nested = Erased.of(requireNonNull(pipeline, "pipeline"));
+            return add(name, StepKind.TRANSFORM, (value, record) -> nested.runWithin(record, value));
         }
 
         /**

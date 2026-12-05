@@ -321,6 +321,24 @@ class OpenTelemetryObserverTest {
     }
 
     @Test
+    @DisplayName("Starts the span of a reactive nested run within the span of its step")
+    void nestsReactorRun() {
+        ReactorPipeline<String, String> validation = ReactorPipeline.<String>builder("validation")
+                .options(options(observer()))
+                .flatMap("format", Mono::just)
+                .build();
+        ReactorPipeline<String, String> intake = ReactorPipeline.<String>builder("intake")
+                .options(options(observer()))
+                .pipeline("validate", validation)
+                .build();
+
+        StepVerifier.create(intake.run("value")).expectNext("value").verifyComplete();
+
+        assertThat(span("validation").getParentSpanId()).isEqualTo(span("validate").getSpanId());
+        assertThat(span("format").getParentSpanId()).isEqualTo(span("validation").getSpanId());
+    }
+
+    @Test
     @DisplayName("Writes the span of a step into the context of the subscription for the Reactor instrumentation")
     void writesReactorContext() {
         ContextPropagationOperator operator = ContextPropagationOperator.create();
