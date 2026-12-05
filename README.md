@@ -175,11 +175,14 @@ duration, reason, attributes and notes, which tests can assert on.
 
 A rejection is an expected outcome, such as a rule the input breaks, rather than an error: a check that does not
 hold, or a step throwing a `RejectedException`. An exception of the application can reject the input as well, such
-as the one its validation throws, which `run` then rethrows unchanged:
+as the one its validation throws, or one meeting a condition, such as the client errors of a service, whose type its
+server errors share. `run` then rethrows it unchanged:
 
 ```java
 PipelineOptions options = PipelineOptions.builder()
         .rejectOn(ValidationException.class)
+        .rejectOn(error -> error instanceof WebClientResponseException response
+                && response.getStatusCode().is4xxClientError())
         .build();
 ```
 

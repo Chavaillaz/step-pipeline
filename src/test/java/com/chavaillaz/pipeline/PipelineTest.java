@@ -245,6 +245,24 @@ class PipelineTest {
         }
 
         @Test
+        @DisplayName("Rejects the input of a step throwing an exception meeting a condition given to rejectOn")
+        void rejectsOnCondition() {
+            Pipeline<String, String> lookup = Pipeline.<String>builder("conditional")
+                    .options(options.toBuilder()
+                            .rejectOn(error -> error instanceof IllegalStateException
+                                    && error.getMessage().startsWith("customer"))
+                            .build())
+                    .step("lookup", value -> {
+                        throw new IllegalStateException(value);
+                    })
+                    .build();
+
+            assertThat(lookup.evaluate("customer blocked").outcome()).isEqualTo(Outcome.REJECTED);
+            assertThat(lookup.evaluate("database down").outcome()).isEqualTo(Outcome.FAILED);
+            assertThat(writer.reports().getFirst().reason()).isEqualTo("customer blocked");
+        }
+
+        @Test
         @DisplayName("Wraps a checked exception of the application rejecting the input in the rejection it throws")
         void wrapsCheckedRejection() {
             CheckedValidationException thrown = new CheckedValidationException("unknown country");

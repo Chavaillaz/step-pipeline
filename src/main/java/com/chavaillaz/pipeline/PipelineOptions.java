@@ -8,10 +8,12 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 
 import org.jspecify.annotations.Nullable;
 import org.slf4j.event.Level;
 
+import com.chavaillaz.pipeline.internal.Guard;
 import com.chavaillaz.pipeline.observer.PipelineObserver;
 import com.chavaillaz.pipeline.summary.SummaryFormat;
 import com.chavaillaz.pipeline.summary.SummaryWriter;
@@ -35,7 +37,7 @@ public final class PipelineOptions {
     private final Level slowRunLevel;
     private final @Nullable SummaryWriter summaryWriter;
     private final List<PipelineObserver> observers;
-    private final List<Class<? extends Throwable>> rejectOn;
+    private final List<Predicate<? super Throwable>> rejections;
     private final LongSupplier ticker;
 
     private PipelineOptions(Builder builder) {
@@ -49,7 +51,7 @@ public final class PipelineOptions {
         this.slowRunLevel = builder.slowRunLevel;
         this.summaryWriter = builder.summaryWriter;
         this.observers = List.copyOf(builder.observers);
-        this.rejectOn = List.copyOf(builder.rejectOn);
+        this.rejections = List.copyOf(builder.rejections);
         this.ticker = builder.ticker;
     }
 
@@ -184,15 +186,6 @@ public final class PipelineOptions {
     }
 
     /**
-     * Gives the exceptions rejecting an input when a step throws them, besides {@link RejectedException}.
-     *
-     * @return The types of exceptions
-     */
-    public List<Class<? extends Throwable>> rejectOn() {
-        return rejectOn;
-    }
-
-    /**
      * Gives the source of time the durations are measured with.
      *
      * @return The source of time, in nanoseconds
@@ -205,15 +198,16 @@ public final class PipelineOptions {
      * Tells whether an exception rejects the input rather than fails the run.
      *
      * @param error The exception a step threw
-     * @return {@code true} for a {@link RejectedException} or an exception of a type given to
-     * {@link Builder#rejectOn(Class)}
+     * @return {@code true} for a {@link RejectedException}, an exception of a type given to
+     * {@link Builder#rejectOn(Class)}, or one meeting a condition given to {@link Builder#rejectOn(Predicate)}
      */
     public boolean isRejection(Throwable error) {
         if (error instanceof RejectedException) {
             return true;
         }
-        for (Class<? extends Throwable> type : rejectOn) {
-            if (type.isInstance(error)) {
+        for (Predicate<? super Throwable> rejection : rejections) {
+            // A condition failing on an exception leaves it the failure it is, rather than ending the run with its own
+            if (Guard.get("tell whether an exception rejects the input", () -> rejection.test(error), false)) {
                 return true;
             }
         }
@@ -239,7 +233,7 @@ public final class PipelineOptions {
         private Level slowRunLevel = Level.WARN;
         private @Nullable SummaryWriter summaryWriter;
         private final List<PipelineObserver> observers = new ArrayList<>();
-        private final List<Class<? extends Throwable>> rejectOn = new ArrayList<>();
+        private final List<Predicate<? super Throwable>> rejections = new ArrayList<>();
         private LongSupplier ticker = System::nanoTime;
 
         private Builder() {
@@ -256,7 +250,7 @@ public final class PipelineOptions {
             this.slowRunLevel = options.slowRunLevel;
             this.summaryWriter = options.summaryWriter;
             this.observers.addAll(options.observers);
-            this.rejectOn.addAll(options.rejectOn);
+            this.rejections.addAll(options.rejections);
             this.ticker = options.ticker;
         }
 
@@ -382,7 +376,21 @@ public final class PipelineOptions {
          * @return This builder
          */
         public Builder rejectOn(Class<? extends Throwable> type) {
-            this.rejectOn.add(requireNonNull(type));
+            requireNonNull(type, "type");
+            this.rejections.add(type::isInstance);
+            return this;
+        }
+
+        /**
+         * Makes the exceptions meeting a condition reject an input rather than fail the run, such as the client
+         * errors of a service, whose type its server errors share. A run throws them unchanged, unless checked. A
+         * condition throwing is logged, and taken as not met.
+         *
+         * @param condition The condition on the exception a step failed with
+         * @return This builder
+         */
+        public Builder rejectOn(Predicate<? super Throwable> condition) {
+            this.rejections.add(requireNonNull(condition, "condition"));
             return this;
         }
 

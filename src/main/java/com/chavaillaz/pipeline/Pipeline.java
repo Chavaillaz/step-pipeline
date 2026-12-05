@@ -276,8 +276,8 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
         }
 
         /**
-         * Adds a rule: a step verifying the value, which throws a {@link RejectedException}, or an exception given to
-         * {@link PipelineOptions.Builder#rejectOn(Class)}, to refuse it.
+         * Adds a rule: a step verifying the value, which throws a {@link RejectedException}, or another exception
+         * {@link PipelineOptions#isRejection(Throwable) rejecting} it, to refuse it.
          *
          * @param name The name of the rule
          * @param rule The verification

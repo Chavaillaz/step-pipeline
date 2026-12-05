@@ -278,7 +278,7 @@ public final class MutinyPipeline<I extends @Nullable Object, O extends @Nullabl
 
         /**
          * Adds a rule: a step verifying the value through a publisher, which fails with a {@link RejectedException},
-         * or an exception given to {@link PipelineOptions.Builder#rejectOn(Class)}, to refuse it.
+         * or another exception {@link PipelineOptions#isRejection(Throwable) rejecting} it, to refuse it.
          *
          * @param name The name of the rule
          * @param rule The function giving the publisher verifying the value
