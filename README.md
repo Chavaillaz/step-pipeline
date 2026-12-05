@@ -377,7 +377,14 @@ WARN  order-validation rejected by iban in 9.0 ms
 line up.
 
 A `SummaryWriter` given to `summaryWriter(...)` replaces the summary logged, such as to send the `RunReport` of each
-run elsewhere.
+run elsewhere, `summary(options)` giving its text as laid out by the options given:
+
+```java
+PipelineOptions display = PipelineOptions.builder().format(SummaryFormat.LIST).build();
+PipelineOptions options = PipelineOptions.builder()
+        .summaryWriter(report -> auditTopic.send(report.key(), report.summary(display)))
+        .build();
+```
 
 ### Reactor
 

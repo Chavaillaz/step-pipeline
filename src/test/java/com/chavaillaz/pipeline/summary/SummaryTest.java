@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -473,6 +475,24 @@ class SummaryTest {
 
             assertThat(written).hasToString("SUCCEEDED");
             assertThat(logs.events("com.chavaillaz.pipeline.written")).isEmpty();
+        }
+
+        @Test
+        @DisplayName("Gives a writer the text of the summary as the options lay it out")
+        void rendersForWriter() {
+            PipelineOptions display = PipelineOptions.builder().format(SummaryFormat.LIST).build();
+            List<String> sent = new ArrayList<>();
+
+            intake(PipelineOptions.builder().summaryWriter(report -> sent.add(report.summary(display))).build())
+                    .evaluate("-5");
+
+            assertThat(sent).containsExactly("""
+                    order-intake [ORD--5] rejected by validate in 2.1 ms
+                      ✔ parse 2.0 ms
+                      ✘ validate 0.1 ms (amount must be positive)
+                      · enrich
+                      · persist""");
+            assertThat(logs.events(LOGGER)).isEmpty();
         }
 
         @Test

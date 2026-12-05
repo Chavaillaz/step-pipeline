@@ -1,5 +1,7 @@
 package com.chavaillaz.pipeline;
 
+import static java.util.Objects.requireNonNull;
+
 import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -7,6 +9,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.jspecify.annotations.Nullable;
+
+import com.chavaillaz.pipeline.internal.SummaryText;
 
 /**
  * What a run of a pipeline did, which its summary is written from.
@@ -79,6 +83,16 @@ public record RunReport(
                     .toList();
         }
         return found;
+    }
+
+    /**
+     * Writes the summary of the run as the options lay it out, such as for a writer sending it elsewhere.
+     *
+     * @param options The settings of the summary: its format, its symbols and the length of the values kept
+     * @return The text of the summary, as logged with these settings
+     */
+    public String summary(PipelineOptions options) {
+        return SummaryText.render(this, requireNonNull(options, "options"));
     }
 
     private static boolean causes(@Nullable Throwable error, Throwable cause) {
