@@ -81,7 +81,7 @@ public final class SummaryText {
         if (key != null) {
             text.append(" [").append(oneLine(key)).append(']');
         }
-        String steps = String.join(", ", Results.decidingPaths(report));
+        String steps = String.join(", ", report.decidingPaths());
         text.append(' ').append(switch (report.outcome()) {
             case SUCCEEDED -> "succeeded";
             case REJECTED -> steps.isEmpty() ? "rejected" : "rejected by " + steps;

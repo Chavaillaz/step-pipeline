@@ -87,7 +87,7 @@ final class SummaryLog {
         if (options.isSlow(report.duration())) {
             fields.put(prefix + "slow", "true");
         }
-        String steps = String.join(",", Results.decidingPaths(report));
+        String steps = String.join(",", report.decidingPaths());
         if (!steps.isEmpty()) {
             fields.put(prefix + "step", steps);
         }

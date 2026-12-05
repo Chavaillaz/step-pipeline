@@ -171,7 +171,8 @@ switch (intake.evaluate(message)) {
 ```
 
 Every result carries the `RunReport` of the run: its outcome, its duration, and each step with its outcome,
-duration, reason, attributes and notes, which tests can assert on.
+duration, reason, attributes and notes, which tests can assert on. `report.step(path)` finds a step by its path, as
+the summary names it, such as `validate/amount` for a step of a nested run.
 
 ### Rejections
 

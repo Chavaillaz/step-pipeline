@@ -5,8 +5,11 @@ import static java.util.Objects.requireNonNull;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 
@@ -83,6 +86,53 @@ public record RunReport(
                     .toList();
         }
         return found;
+    }
+
+    /**
+     * Gives the paths of the steps that decided how the run ended, as the summary names them: for a step running a
+     * nested run, its name followed by the paths deciding that run, such as {@code validate/amount}.
+     *
+     * @return The paths, none when the run succeeded or ended outside of its steps
+     */
+    public List<String> decidingPaths() {
+        Set<String> paths = new LinkedHashSet<>();
+        for (StepResult step : decidingSteps()) {
+            RunReport nested = step.nested();
+            List<String> within = nested != null ? nested.decidingPaths() : List.of();
+            if (within.isEmpty()) {
+                paths.add(step.name());
+            } else {
+                within.forEach(path -> paths.add(step.name() + "/" + path));
+            }
+        }
+        return List.copyOf(paths);
+    }
+
+    /**
+     * Finds a step by its path, as the summary names it: its name, or for a step of a nested run, the path of the
+     * step running that run followed by its name, such as {@code validate/amount}.
+     *
+     * @param path The path of the step
+     * @return The first step at that path, if any
+     */
+    public Optional<StepResult> step(String path) {
+        requireNonNull(path, "path");
+        for (StepResult step : steps) {
+            if (step.name().equals(path)) {
+                return Optional.of(step);
+            }
+        }
+        for (StepResult step : steps) {
+            RunReport nested = step.nested();
+            String prefix = step.name() + "/";
+            if (nested != null && path.startsWith(prefix)) {
+                Optional<StepResult> found = nested.step(path.substring(prefix.length()));
+                if (found.isPresent()) {
+                    return found;
+                }
+            }
+        }
+        return Optional.empty();
     }
 
     /**
