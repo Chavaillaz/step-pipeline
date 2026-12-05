@@ -98,19 +98,19 @@ public final class RunJournal {
     }
 
     /**
-     * Makes the run current on this thread: its observation, and its name and key in MDC.
+     * Makes the run current on this thread: its observation, and its name and key in MDC, with no step there.
      *
      * @return The scope to close on this same thread
      */
     public ObservationScope enter() {
         ObservationScope observed = observation.makeCurrent();
         String prefix = options().fieldPrefix();
-        Map<String, String> fields = new LinkedHashMap<>();
+        // Fields left in MDC belong to another run, such as the one whose step runs this one, or to a step whose
+        // subscription a reactive run ends within: none of them may reach the summary
+        Map<String, @Nullable String> fields = new LinkedHashMap<>();
         fields.put(prefix + "name", pipeline());
-        String currentKey = key();
-        if (currentKey != null) {
-            fields.put(prefix + "key", currentKey);
-        }
+        fields.put(prefix + "key", key());
+        fields.put(prefix + "step", null);
         ObservationScope mdc = Mdc.put(fields);
         return () -> {
             mdc.close();

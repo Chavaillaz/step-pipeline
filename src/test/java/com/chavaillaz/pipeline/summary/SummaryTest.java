@@ -3,6 +3,7 @@ package com.chavaillaz.pipeline.summary;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.logging.log4j.Level;
@@ -22,6 +23,7 @@ import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.RejectedException;
 import com.chavaillaz.pipeline.StepContext;
+import com.chavaillaz.pipeline.reactor.ReactorPipeline;
 
 @DisplayName("Summary")
 class SummaryTest {
@@ -270,6 +272,39 @@ class SummaryTest {
                     .containsEntry("pipeline.key", "K-1")
                     .containsEntry("pipeline.step", "log");
             assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
+        }
+
+        @Test
+        @DisplayName("Leaves the key and the step of the run around out of the fields of a run within its step")
+        void leavesOuterFieldsOut() {
+            Pipeline<String, String> inner = Pipeline.<String>builder("inner")
+                    .map("trim", String::trim)
+                    .build();
+            Pipeline<String, String> outer = Pipeline.<String>builder("outer")
+                    .key(value -> "K-1")
+                    .map("nested", inner::run)
+                    .build();
+
+            outer.run(" value ");
+
+            assertThat(logs.fields("com.chavaillaz.pipeline.inner"))
+                    .containsEntry("pipeline.name", "inner")
+                    .doesNotContainKey("pipeline.key")
+                    .doesNotContainKey("pipeline.step");
+        }
+
+        @Test
+        @DisplayName("Leaves the step a reactive run ended within out of its fields")
+        void leavesReactiveStepOut() {
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("reactive")
+                    .map("upper", value -> value.toUpperCase(Locale.ROOT))
+                    .build();
+
+            pipeline.run("value").block();
+
+            assertThat(logs.fields("com.chavaillaz.pipeline.reactive"))
+                    .containsEntry("pipeline.outcome", "SUCCEEDED")
+                    .doesNotContainKey("pipeline.step");
         }
 
     }

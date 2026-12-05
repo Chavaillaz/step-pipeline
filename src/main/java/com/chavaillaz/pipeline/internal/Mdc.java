@@ -19,10 +19,10 @@ final class Mdc {
     /**
      * Puts entries in MDC.
      *
-     * @param entries The entries
+     * @param entries The entries, a {@code null} value removing its key
      * @return The scope restoring the values the entries replaced, or removing them
      */
-    static ObservationScope put(Map<String, String> entries) {
+    static ObservationScope put(Map<String, ? extends @Nullable String> entries) {
         if (entries.isEmpty()) {
             return ObservationScope.noop();
         }
@@ -30,7 +30,11 @@ final class Mdc {
         try {
             entries.forEach((key, value) -> {
                 previous.put(key, MDC.get(key));
-                MDC.put(key, value);
+                if (value == null) {
+                    MDC.remove(key);
+                } else {
+                    MDC.put(key, value);
+                }
             });
         } catch (RuntimeException error) {
             restore(previous);
