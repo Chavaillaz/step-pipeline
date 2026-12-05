@@ -309,11 +309,7 @@ public final class RunJournal {
         } else if (error instanceof StopSignal stop) {
             outcome = Outcome.REJECTED;
             reason = Results.reasons(rejections, rejections.isEmpty() ? stop.reason() : null);
-        } else if (stepErrors.contains(error) && !options().isRejection(error)) {
-            outcome = Outcome.FAILED;
-            runError = error;
-            reason = Results.describe(error);
-        } else if (stepErrors.contains(error) || options().isRejection(error)) {
+        } else if (options().isRejection(error)) {
             // A rejection a step recorded, or one the code threw outside of the steps, which then adds its reason
             outcome = Outcome.REJECTED;
             runError = error;
