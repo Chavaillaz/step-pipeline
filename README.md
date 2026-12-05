@@ -380,8 +380,9 @@ receiver.receive()
   having no value to be given. A body completing empty, as a `Mono<Void>` does, succeeds without value.
 - The run and the observations of its steps travel in the context of the subscription, never in a thread-local
   variable from one thread to the next, and steps running at once, such as in a `Mono.zip`, are recorded alike.
-- A step is the one `StepContext.current()` gives while its function is called and its publisher subscribed, not in
-  the callbacks of the publisher, which take the context the function captured:
+- A step is the one `StepContext.current()` gives while its function is called and its publisher subscribed. The
+  operators after it run outside of it, even when its publisher emits at once, and the callbacks of the publisher
+  take the context the function captured:
 
 ```java
 .flatMap("lookup", order -> {

@@ -16,12 +16,14 @@ import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import io.smallrye.mutiny.Context;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.helpers.test.UniAssertSubscriber;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 
 import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Outcome;
@@ -70,6 +72,26 @@ class MutinyPipelineTest {
             assertThat(intake.name()).isEqualTo("intake");
             assertThat(outcomes(writer.single())).containsExactly(tuple("parse", SUCCEEDED),
                     tuple("positive", SUCCEEDED), tuple("double", SUCCEEDED), tuple("persist", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Leaves the conditions and the code after the run out of the steps before them")
+        void leavesStepsBehind() {
+            AtomicReference<String> inCondition = new AtomicReference<>();
+            MutinyPipeline<String, Integer> pipeline = MutinyPipeline.<String>builder("behind")
+                    .options(options)
+                    .map("parse", Integer::parseInt)
+                    .step("audit", value -> Uni.createFrom().voidItem())
+                    .when(value -> {
+                        inCondition.set(StepContext.current().name());
+                        return true;
+                    })
+                    .build();
+
+            subscribe(pipeline.run("21").onItem().transform(value -> StepContext.current().name()))
+                    .awaitItem()
+                    .assertItem("");
+            assertThat(inCondition).hasValue("");
         }
 
         @Test
@@ -253,6 +275,47 @@ class MutinyPipelineTest {
     @Nested
     @DisplayName("Body")
     class Body {
+
+        @Test
+        @DisplayName("Leaves the code after a step out of it, even when the step emits at once")
+        void leavesStepAfterItem() {
+            AtomicReference<String> inside = new AtomicReference<>();
+            AtomicReference<String> after = new AtomicReference<>();
+            AtomicReference<String> field = new AtomicReference<>("unset");
+            MutinyPipeline<String, Integer> pipeline = MutinyPipeline.<String>builder("after")
+                    .options(options)
+                    .body((input, run) -> Uni.createFrom().item(() -> {
+                                inside.set(StepContext.current().name());
+                                return Integer.parseInt(input);
+                            })
+                            .plug(run.step("parse"))
+                            .onItem().transform(value -> {
+                                after.set(StepContext.current().name());
+                                field.set(MDC.get("pipeline.step"));
+                                run.attribute("parsed", value);
+                                return value;
+                            }));
+
+            subscribe(pipeline.run("21")).awaitItem().assertItem(21);
+            assertThat(inside).hasValue("parse");
+            assertThat(after).hasValue("");
+            assertThat(field.get()).isNull();
+            assertThat(writer.single().attributes()).containsEntry("parsed", 21);
+        }
+
+        @Test
+        @DisplayName("Gives a step the context the run is subscribed with")
+        void passesContext() {
+            Context context = Context.of("tenant", "acme");
+            MutinyPipeline<String, Context> pipeline = MutinyPipeline.<String>builder("context")
+                    .options(options)
+                    .body((input, run) -> Uni.createFrom().context(given -> Uni.createFrom().item(given))
+                            .plug(run.step("tenant")));
+
+            pipeline.run("21").subscribe().withSubscriber(UniAssertSubscriber.create(context))
+                    .awaitItem()
+                    .assertItem(context);
+        }
 
         @Test
         @DisplayName("Records the steps of the chain the body builds")

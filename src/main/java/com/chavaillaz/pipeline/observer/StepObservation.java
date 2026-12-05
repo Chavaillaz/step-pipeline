@@ -10,8 +10,8 @@ import com.chavaillaz.pipeline.StepResult;
 public interface StepObservation {
 
     /**
-     * Makes the step current on this thread, such as its span: a synchronous step runs within it, and an
-     * asynchronous one while its function is called, and its publisher subscribed.
+     * Makes the step current on this thread, such as its span, each time code of the step runs: a synchronous step
+     * runs within it, and an asynchronous one while its function is called and its publisher subscribed.
      *
      * @return The scope to close on this same thread
      */

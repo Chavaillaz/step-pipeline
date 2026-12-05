@@ -2,16 +2,19 @@ package com.chavaillaz.pipeline.mutiny;
 
 import static java.util.Objects.requireNonNull;
 
+import io.smallrye.mutiny.Context;
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.infrastructure.Infrastructure;
 import io.smallrye.mutiny.operators.AbstractUni;
 import io.smallrye.mutiny.subscription.UniSubscriber;
+import io.smallrye.mutiny.subscription.UniSubscription;
 import org.jspecify.annotations.Nullable;
 
 import com.chavaillaz.pipeline.StepOutcome;
 import com.chavaillaz.pipeline.internal.RunJournal;
 import com.chavaillaz.pipeline.internal.StepKind;
 import com.chavaillaz.pipeline.internal.StepRecord;
+import com.chavaillaz.pipeline.internal.SubscriptionScope;
 import com.chavaillaz.pipeline.observer.ObservationScope;
 
 /**
@@ -23,8 +26,8 @@ final class MutinySteps {
     }
 
     /**
-     * Records a step at each subscription: started then, current while its publisher is built and subscribed, and
-     * ended by its first terminal event.
+     * Records a step at each subscription: started then, and ended by its first terminal event. The step is current
+     * while its publisher is built and subscribed, not for the events the publisher emits.
      *
      * @param journal The journal of the run
      * @param name    The name of the step
@@ -75,15 +78,51 @@ final class MutinySteps {
 
             @Override
             public void subscribe(UniSubscriber<? super T> subscriber) {
-                ObservationScope subscription = record.enter();
-                try {
-                    AbstractUni.subscribe(source, subscriber);
-                } finally {
-                    subscription.close();
-                }
+                new StepSubscriber<T>(subscriber, record).subscribe(source);
             }
 
         });
+    }
+
+    /**
+     * Subscribes to the publisher of a step with the step current, passing its events on outside of it.
+     *
+     * @param <T> The type of the item of the step
+     */
+    private static final class StepSubscriber<T extends @Nullable Object> implements UniSubscriber<T> {
+
+        private final UniSubscriber<? super T> actual;
+        private final SubscriptionScope scope;
+
+        private StepSubscriber(UniSubscriber<? super T> actual, StepRecord record) {
+            this.actual = actual;
+            this.scope = new SubscriptionScope(record);
+        }
+
+        void subscribe(Uni<T> source) {
+            scope.subscribe(() -> AbstractUni.subscribe(source, this));
+        }
+
+        @Override
+        public Context context() {
+            return actual.context();
+        }
+
+        @Override
+        public void onSubscribe(UniSubscription subscription) {
+            actual.onSubscribe(subscription);
+        }
+
+        @Override
+        public void onItem(T item) {
+            scope.signal(() -> actual.onItem(item));
+        }
+
+        @Override
+        public void onFailure(Throwable failure) {
+            scope.signal(() -> actual.onFailure(failure));
+        }
+
     }
 
     /**

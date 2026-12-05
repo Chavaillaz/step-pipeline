@@ -5,14 +5,18 @@ import static java.util.Objects.requireNonNull;
 import java.util.Map;
 
 import org.jspecify.annotations.Nullable;
+import org.reactivestreams.Subscription;
+import reactor.core.CoreSubscriber;
 import reactor.core.Exceptions;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Operators;
 import reactor.util.context.Context;
 
 import com.chavaillaz.pipeline.StepOutcome;
 import com.chavaillaz.pipeline.internal.RunJournal;
 import com.chavaillaz.pipeline.internal.StepKind;
 import com.chavaillaz.pipeline.internal.StepRecord;
+import com.chavaillaz.pipeline.internal.SubscriptionScope;
 import com.chavaillaz.pipeline.observer.ObservationScope;
 
 /**
@@ -24,8 +28,9 @@ final class ReactorSteps {
     }
 
     /**
-     * Records a step at each subscription: started then, current while its publisher is built and subscribed, its
-     * observers writing their entries into the context it subscribes with, and ended by its first terminal signal.
+     * Records a step at each subscription: started then, and ended by its first terminal signal. The step is current
+     * while its publisher is built and subscribed, not for the signals the publisher emits, and its observers write
+     * their entries into the context it subscribes with.
      *
      * @param journal The journal of the run
      * @param name    The name of the step
@@ -53,15 +58,12 @@ final class ReactorSteps {
             }
             Mono<T> source = built;
             Mono<T> current = Mono.fromDirect(subscriber -> {
-                ObservationScope subscription = record.enter();
                 try {
-                    source.subscribe(subscriber);
+                    new StepSubscriber<T>(Operators.toCoreSubscriber(subscriber), record).subscribe(source);
                 } catch (Error error) {
                     // Reactor throws, rather than signals, an error the JVM cannot recover from
                     throwIfFatal(journal, record, error);
                     throw error;
-                } finally {
-                    subscription.close();
                 }
             });
             Map<Object, Object> entries = record.contextEntries();
@@ -101,6 +103,53 @@ final class ReactorSteps {
             written = written.put(entry.getKey(), entry.getValue());
         }
         return written;
+    }
+
+    /**
+     * Subscribes to the publisher of a step with the step current, passing its signals on outside of it.
+     *
+     * @param <T> The type of the value of the step
+     */
+    private static final class StepSubscriber<T> implements CoreSubscriber<T> {
+
+        private final CoreSubscriber<? super T> actual;
+        private final SubscriptionScope scope;
+
+        private StepSubscriber(CoreSubscriber<? super T> actual, StepRecord record) {
+            this.actual = actual;
+            this.scope = new SubscriptionScope(record);
+        }
+
+        void subscribe(Mono<T> source) {
+            scope.subscribe(() -> source.subscribe(this));
+        }
+
+        @Override
+        public Context currentContext() {
+            return actual.currentContext();
+        }
+
+        @Override
+        public void onSubscribe(Subscription subscription) {
+            // Within the step, as the publisher may run its code once requested, such as Mono.fromCallable(...)
+            actual.onSubscribe(subscription);
+        }
+
+        @Override
+        public void onNext(T value) {
+            scope.signal(() -> actual.onNext(value));
+        }
+
+        @Override
+        public void onError(Throwable error) {
+            scope.signal(() -> actual.onError(error));
+        }
+
+        @Override
+        public void onComplete() {
+            scope.signal(actual::onComplete);
+        }
+
     }
 
     /**

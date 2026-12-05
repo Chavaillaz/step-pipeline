@@ -15,6 +15,9 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -22,11 +25,13 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.test.StepVerifier;
+import reactor.util.context.Context;
 
 import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Outcome;
@@ -73,6 +78,26 @@ class ReactorPipelineTest {
             assertThat(writer.single().outcome()).isEqualTo(Outcome.SUCCEEDED);
             assertThat(outcomes(writer.single())).containsExactly(tuple("parse", SUCCEEDED),
                     tuple("positive", SUCCEEDED), tuple("double", SUCCEEDED), tuple("persist", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Leaves the conditions and the code after the run out of the steps before them")
+        void leavesStepsBehind() {
+            AtomicReference<String> inCondition = new AtomicReference<>();
+            ReactorPipeline<String, Integer> pipeline = ReactorPipeline.<String>builder("behind")
+                    .options(options)
+                    .map("parse", Integer::parseInt)
+                    .step("audit", value -> Mono.empty())
+                    .when(value -> {
+                        inCondition.set(StepContext.current().name());
+                        return true;
+                    })
+                    .build();
+
+            StepVerifier.create(pipeline.run("21").map(value -> StepContext.current().name()))
+                    .expectNext("")
+                    .verifyComplete();
+            assertThat(inCondition).hasValue("");
         }
 
         @Test
@@ -343,6 +368,80 @@ class ReactorPipelineTest {
     @Nested
     @DisplayName("Body")
     class Body {
+
+        @Test
+        @DisplayName("Leaves the code after a step out of it, even when the step emits at once")
+        void leavesStepAfterSignal() {
+            AtomicReference<String> inside = new AtomicReference<>();
+            AtomicReference<String> after = new AtomicReference<>();
+            AtomicReference<String> field = new AtomicReference<>("unset");
+            ReactorPipeline<String, Integer> pipeline = ReactorPipeline.<String>builder("after")
+                    .options(options)
+                    .body((input, run) -> Mono.fromCallable(() -> {
+                                inside.set(StepContext.current().name());
+                                return Integer.parseInt(input);
+                            })
+                            .transform(run.step("parse"))
+                            .map(value -> {
+                                after.set(StepContext.current().name());
+                                field.set(MDC.get("pipeline.step"));
+                                run.attribute("parsed", value);
+                                return value;
+                            }));
+
+            StepVerifier.create(pipeline.run("21")).expectNext(21).verifyComplete();
+            assertThat(inside).hasValue("parse");
+            assertThat(after).hasValue("");
+            assertThat(field.get()).isNull();
+            assertThat(writer.single().attributes()).containsEntry("parsed", 21);
+        }
+
+        @Test
+        @DisplayName("Keeps the step for the code its publisher runs after emitting at once")
+        void keepsStepAfterSignal() {
+            AtomicReference<String> closing = new AtomicReference<>();
+            ReactorPipeline<String, Integer> pipeline = ReactorPipeline.<String>builder("finally")
+                    .options(options)
+                    .body((input, run) -> Mono.fromCallable(() -> Integer.parseInt(input))
+                            .doFinally(signal -> closing.set(StepContext.current().name()))
+                            .transform(run.step("parse")));
+
+            StepVerifier.create(pipeline.run("21")).expectNext(21).verifyComplete();
+            assertThat(closing).hasValue("parse");
+            assertThat(StepContext.current().name()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("Leaves no step behind on a thread emitting while the step is subscribed")
+        void leavesEmittingThreadAlone() throws Exception {
+            try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+                ReactorPipeline<String, Integer> pipeline = ReactorPipeline.<String>builder("thread")
+                        .options(options)
+                        .body((input, run) -> Mono.<Integer>create(sink -> CompletableFuture
+                                        .runAsync(() -> sink.success(Integer.parseInt(input)), executor)
+                                        .join())
+                                .transform(run.step("parse")));
+
+                StepVerifier.create(pipeline.run("21")).expectNext(21).verifyComplete();
+                assertThat(executor.submit(() -> StepContext.current().name()).get()).isEmpty();
+                assertThat(executor.submit(() -> MDC.get("pipeline.step")).get()).isNull();
+                assertThat(StepContext.current().name()).isEmpty();
+                assertThat(writer.single().steps()).extracting(StepResult::outcome).containsExactly(SUCCEEDED);
+            }
+        }
+
+        @Test
+        @DisplayName("Gives a step the context the run is subscribed with")
+        void passesContext() {
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("context")
+                    .options(options)
+                    .body((input, run) -> Mono.deferContextual(context -> Mono.just(context.<String>get("tenant")))
+                            .transform(run.step("tenant")));
+
+            StepVerifier.create(pipeline.run("21").contextWrite(Context.of("tenant", "acme")))
+                    .expectNext("acme")
+                    .verifyComplete();
+        }
 
         @Test
         @DisplayName("Records the steps of the chain the body builds")

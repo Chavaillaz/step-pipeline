@@ -287,6 +287,21 @@ class OpenTelemetryObserverTest {
     }
 
     @Test
+    @DisplayName("Leaves the span of a step emitting at once out of the code after it")
+    void leavesSpanAfterSignal() {
+        AtomicReference<SpanContext> after = new AtomicReference<>();
+        ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("reactive")
+                .options(options(observer()))
+                .body((input, run) -> Mono.just(input).transform(run.step("call"))
+                        .doOnNext(value -> after.set(Span.current().getSpanContext())));
+
+        StepVerifier.create(pipeline.run("value")).expectNext("value").verifyComplete();
+
+        assertThat(span("call").getParentSpanId()).isEqualTo(span("reactive").getSpanId());
+        assertThat(after.get().isValid()).isFalse();
+    }
+
+    @Test
     @DisplayName("Writes the span of a step into the context of the subscription for the Reactor instrumentation")
     void writesReactorContext() {
         ContextPropagationOperator operator = ContextPropagationOperator.create();

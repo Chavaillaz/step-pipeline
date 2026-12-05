@@ -13,8 +13,9 @@ public interface StepContext {
 
     /**
      * Gives the step running on this thread: within a step, or the code it calls, such as a service. In an
-     * asynchronous pipeline, a step runs on a thread while its function is called, and its publisher subscribed, not
-     * in the callbacks of its publisher or stage, which take the context the function captured:
+     * asynchronous pipeline, a step runs on a thread while its function is called and its publisher subscribed, not
+     * in the operators or stages after it, even when its publisher emits at once. The callbacks of its publisher or
+     * stage take the context the function captured:
      * <pre>{@code
      * .flatMap("lookup", order -> {
      *     StepContext step = StepContext.current();
