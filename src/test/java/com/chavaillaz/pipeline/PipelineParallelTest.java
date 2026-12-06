@@ -8,6 +8,7 @@ import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
 import static com.chavaillaz.pipeline.StepOutcome.REJECTED;
 import static com.chavaillaz.pipeline.StepOutcome.SKIPPED;
 import static com.chavaillaz.pipeline.StepOutcome.SUCCEEDED;
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
@@ -35,6 +36,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -660,8 +662,16 @@ class PipelineParallelTest {
             ExecutorService single = Executors.newSingleThreadExecutor();
             try {
                 AtomicBoolean ran = new AtomicBoolean();
+                // Slow to tell whether the timeout of stock rejects the value: once fraud is interrupted, its thread
+                // has the time to take the task of stock, which still does not start
+                PipelineOptions slow = options.toBuilder().rejectOn(error -> {
+                    if ("The step stock did not end within 100 ms".equals(error.getMessage())) {
+                        LockSupport.parkNanos(MILLISECONDS.toNanos(200));
+                    }
+                    return false;
+                }).build();
                 Pipeline<String, String> pipeline = Pipeline.<String>builder("checkout")
-                        .options(options)
+                        .options(slow)
                         .parallel(single, Duration.ofMillis(100), group -> group
                                 .step("fraud", value -> new CountDownLatch(1).await())
                                 .step("stock", value -> ran.set(true)))
@@ -673,7 +683,7 @@ class PipelineParallelTest {
                 assertThat(outcomes(report)).containsExactly(tuple("fraud", FAILED), tuple("stock", FAILED));
                 assertThat(step(report, "stock").reason())
                         .isEqualTo("TimeoutException: The step stock did not end within 100 ms");
-                // The thread is free once the interruption stopped fraud: the task of stock, cancelled, does not run
+                // The thread is free once the interruption stopped fraud: stock, failed already, does not start
                 single.submit(() -> {
                 }).get(TIMEOUT, SECONDS);
                 assertThat(ran).isFalse();

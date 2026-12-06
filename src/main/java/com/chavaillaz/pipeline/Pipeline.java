@@ -421,8 +421,9 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
 
         /**
          * Adds steps running at once on an executor within a deadline, as {@link #parallel(Executor, UnaryOperator)}
-         * does otherwise. The steps still running when it passes, or still waiting for a thread, are interrupted and
-         * fail with a {@link java.util.concurrent.TimeoutException}, the run not waiting for them to stop.
+         * does otherwise. The steps still running when it passes fail with a
+         * {@link java.util.concurrent.TimeoutException} and are interrupted, the run not waiting for them to stop.
+         * Those still waiting for a thread fail the same way and never start.
          *
          * @param executor The executor running the steps, which has to run each step it accepts, even while its
          *                 threads wait for a nested group, such as one starting a virtual thread per task

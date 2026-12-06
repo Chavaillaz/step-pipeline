@@ -68,7 +68,7 @@ final class ParallelGroup {
                 journal.notRun(member.name());
                 continue;
             }
-            Started start = start(member, value, journal, handoff);
+            Started start = start(member, value, journal, handoff, begin);
             if (start != null) {
                 started.add(start);
             }
@@ -106,7 +106,7 @@ final class ParallelGroup {
      * @return The step started, or {@code null} when skipped
      */
     private @Nullable Started start(SyncStep member, @Nullable Object value, RunJournal journal,
-                                    Handoff handoff) {
+                                    Handoff handoff, long begin) {
         StepPredicate<Object> condition = member.condition();
         if (condition != null) {
             boolean applies;
@@ -123,7 +123,7 @@ final class ParallelGroup {
             }
         }
         StepRecord record = journal.startStep(member.name(), member.kind());
-        FutureTask<@Nullable Throwable> task = new FutureTask<>(() -> run(member, value, record, handoff));
+        FutureTask<@Nullable Throwable> task = new FutureTask<>(() -> run(member, value, record, handoff, begin));
         try {
             executor.execute(task);
         } catch (Throwable refused) {
@@ -135,12 +135,19 @@ final class ParallelGroup {
     }
 
     /**
-     * Runs a step of the group, on a thread of the executor.
+     * Runs a step of the group, on a thread of the executor, unless the deadline of the group passed while it waited
+     * for one.
      *
      * @return The exception the step ended with, {@code null} when it succeeded
      */
-    private static @Nullable Throwable run(SyncStep member, @Nullable Object value, StepRecord record,
-                                           Handoff handoff) {
+    private @Nullable Throwable run(SyncStep member, @Nullable Object value, StepRecord record, Handoff handoff,
+                                    long begin) {
+        if (System.nanoTime() - begin >= timeoutNanos) {
+            // Too late to start: the step fails as at the deadline, unless the thread of the run failed it already
+            TimeoutException expired = expired(record);
+            record.end(expired);
+            return expired;
+        }
         ObservationScope scope = handoff.enter(record);
         try {
             member.action().apply(value, record);
@@ -195,8 +202,7 @@ final class ParallelGroup {
                 try {
                     return ending.get(Math.max(0, timeoutNanos - (System.nanoTime() - begin)), NANOSECONDS);
                 } catch (TimeoutException late) {
-                    TimeoutException expired = new TimeoutException("The step " + step.record().name()
-                            + " did not end within " + Durations.format(timeout));
+                    TimeoutException expired = expired(step.record());
                     if (step.record().end(expired)) {
                         // Interrupted, or kept from starting: an end of its own comes after the one of the deadline
                         ending.cancel(true);
@@ -216,6 +222,11 @@ final class ParallelGroup {
             step.record().cancel();
             return cancelled;
         }
+    }
+
+    private TimeoutException expired(StepRecord record) {
+        return new TimeoutException("The step " + record.name() + " did not end within "
+                + Durations.format(requireNonNull(timeout)));
     }
 
     private static long saturatedNanos(Duration duration) {
