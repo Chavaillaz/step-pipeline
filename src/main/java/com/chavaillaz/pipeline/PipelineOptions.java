@@ -261,7 +261,7 @@ public final class PipelineOptions {
          * @return This builder
          */
         public Builder format(SummaryFormat format) {
-            this.format = requireNonNull(format);
+            this.format = requireNonNull(format, "format");
             return this;
         }
 
@@ -274,7 +274,7 @@ public final class PipelineOptions {
          * @return This builder
          */
         public Builder level(Outcome outcome, Level level) {
-            this.levels.put(requireNonNull(outcome), requireNonNull(level));
+            this.levels.put(requireNonNull(outcome, "outcome"), requireNonNull(level, "level"));
             return this;
         }
 
@@ -285,7 +285,7 @@ public final class PipelineOptions {
          * @return This builder
          */
         public Builder symbols(Symbols symbols) {
-            this.symbols = requireNonNull(symbols);
+            this.symbols = requireNonNull(symbols, "symbols");
             return this;
         }
 
@@ -308,7 +308,7 @@ public final class PipelineOptions {
          * @return This builder
          */
         public Builder fieldPrefix(String fieldPrefix) {
-            this.fieldPrefix = requireNonNull(fieldPrefix);
+            this.fieldPrefix = requireNonNull(fieldPrefix, "fieldPrefix");
             return this;
         }
 
@@ -353,7 +353,7 @@ public final class PipelineOptions {
          * @return This builder
          */
         public Builder summaryWriter(SummaryWriter summaryWriter) {
-            this.summaryWriter = requireNonNull(summaryWriter);
+            this.summaryWriter = requireNonNull(summaryWriter, "summaryWriter");
             return this;
         }
 
@@ -364,7 +364,7 @@ public final class PipelineOptions {
          * @return This builder
          */
         public Builder observer(PipelineObserver observer) {
-            this.observers.add(requireNonNull(observer));
+            this.observers.add(requireNonNull(observer, "observer"));
             return this;
         }
 
@@ -401,7 +401,7 @@ public final class PipelineOptions {
          * @return This builder
          */
         public Builder ticker(LongSupplier ticker) {
-            this.ticker = requireNonNull(ticker);
+            this.ticker = requireNonNull(ticker, "ticker");
             return this;
         }
 

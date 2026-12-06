@@ -150,4 +150,19 @@ class PipelineOptionsTest {
                 .withMessage("cancelled");
     }
 
+    @Test
+    @DisplayName("Refuses a missing setting, naming it")
+    void refusesMissingSetting() {
+        PipelineOptions.Builder builder = PipelineOptions.builder();
+
+        assertThatNullPointerException().isThrownBy(() -> builder.format(null)).withMessage("format");
+        assertThatNullPointerException().isThrownBy(() -> builder.level(null, Level.INFO)).withMessage("outcome");
+        assertThatNullPointerException().isThrownBy(() -> builder.level(Outcome.FAILED, null)).withMessage("level");
+        assertThatNullPointerException().isThrownBy(() -> builder.symbols(null)).withMessage("symbols");
+        assertThatNullPointerException().isThrownBy(() -> builder.fieldPrefix(null)).withMessage("fieldPrefix");
+        assertThatNullPointerException().isThrownBy(() -> builder.summaryWriter(null)).withMessage("summaryWriter");
+        assertThatNullPointerException().isThrownBy(() -> builder.observer(null)).withMessage("observer");
+        assertThatNullPointerException().isThrownBy(() -> builder.ticker(null)).withMessage("ticker");
+    }
+
 }
