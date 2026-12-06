@@ -315,7 +315,7 @@ Declared through `step(name, pipeline)`, the nested run leaves the value unchang
 ```
 
 A body runs one through `run.pipeline(name, pipeline, input)`, and a group of parallel steps through
-`pipeline(name, pipeline)`. Reactor, Mutiny and `CompletableFuture` pipelines nest one of their own kind through
+`step(name, pipeline)`. Reactor, Mutiny and `CompletableFuture` pipelines nest one of their own kind through
 `pipeline(name, pipeline)`, `step(name, pipeline)` and `run.pipeline(name, pipeline, input)` as well, the nested run
 being cancelled with its step.
 

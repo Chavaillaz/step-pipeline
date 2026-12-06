@@ -225,7 +225,7 @@ class PipelineNestedTest {
                 Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("grouped")
                         .options(options)
                         .parallel(executor, group -> group
-                                .pipeline("validate", validation)
+                                .step("validate", validation)
                                 .step("audit", amount -> {
                                 }))
                         .build();

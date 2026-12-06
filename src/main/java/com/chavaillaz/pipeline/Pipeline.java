@@ -510,11 +510,11 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
          * Adds a step running another pipeline on the value, whose steps the summary of the run shows within it.
          *
          * @param name     The name of the step
-         * @param pipeline The pipeline to run
+         * @param pipeline The pipeline to run, whose value is dropped
          * @return The group
-         * @see Builder#pipeline(String, Pipeline)
+         * @see Builder#step(String, Pipeline)
          */
-        public Group<T> pipeline(String name, Pipeline<? super T, ?> pipeline) {
+        public Group<T> step(String name, Pipeline<? super T, ?> pipeline) {
             return with(List.of(declare(name, StepKind.ACTION, nesting(pipeline))));
         }
 
