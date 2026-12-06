@@ -789,6 +789,71 @@ class PipelineParallelTest {
         }
 
         @Test
+        @DisplayName("Starts no other step of the run nested in a step the deadline ends")
+        void stopsNestedRun() throws Exception {
+            CountDownLatch release = new CountDownLatch(1);
+            AtomicBoolean flagged = new AtomicBoolean();
+            Pipeline<String, String> screening = Pipeline.<String>builder("screening")
+                    .options(options)
+                    .step("score", value -> stubborn(release))
+                    .step("flag", value -> flagged.set(true))
+                    .build();
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("checkout")
+                    .options(options)
+                    .parallel(executor, Duration.ofMillis(50), group -> group
+                            .step("screen", screening))
+                    .build();
+
+            pipeline.evaluate("value");
+            release.countDown();
+            executor.shutdown();
+
+            assertThat(executor.awaitTermination(TIMEOUT, SECONDS)).isTrue();
+            assertThat(flagged).isFalse();
+            assertThat(outcomes(step(writer.single(), "screen").nested())).containsExactly(
+                    tuple("score", CANCELLED), tuple("flag", NOT_RUN));
+        }
+
+        @Test
+        @DisplayName("Starts no other step of the body nested in a step the deadline ends")
+        void stopsNestedBody() throws Exception {
+            CountDownLatch release = new CountDownLatch(1);
+            AtomicBoolean flagged = new AtomicBoolean();
+            Pipeline<String, String> screening = Pipeline.<String>builder("screening")
+                    .options(options)
+                    .body((value, run) -> {
+                        run.step("score", () -> stubborn(release));
+                        run.step("flag", () -> flagged.set(true));
+                        return value;
+                    });
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("checkout")
+                    .options(options)
+                    .parallel(executor, Duration.ofMillis(50), group -> group
+                            .step("screen", screening))
+                    .build();
+
+            pipeline.evaluate("value");
+            release.countDown();
+            executor.shutdown();
+
+            assertThat(executor.awaitTermination(TIMEOUT, SECONDS)).isTrue();
+            assertThat(flagged).isFalse();
+            assertThat(outcomes(step(writer.single(), "screen").nested())).containsExactly(
+                    tuple("score", CANCELLED));
+        }
+
+        /**
+         * Waits for a release, going on waiting once interrupted, as some blocking calls do.
+         */
+        static void stubborn(CountDownLatch release) throws InterruptedException {
+            try {
+                release.await(TIMEOUT, SECONDS);
+            } catch (InterruptedException ignored) {
+                release.await(TIMEOUT, SECONDS);
+            }
+        }
+
+        @Test
         @DisplayName("Rejects the value at the deadline when the options take a timeout for a rejection")
         void rejectsLateRules() {
             Pipeline<String, String> pipeline = Pipeline.<String>builder("checkout")

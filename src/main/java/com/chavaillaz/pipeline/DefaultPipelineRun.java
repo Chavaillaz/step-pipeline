@@ -164,6 +164,10 @@ final class DefaultPipelineRun implements PipelineRun {
 
     private StepRecord begin(String name, StepKind kind) {
         requireName(name, "step");
+        if (journal.ended()) {
+            // Cancelled with the step it is nested in, such as at its deadline: the body starts no other step
+            throw journal.endedBefore(name);
+        }
         if (!journal.mayStart(kind)) {
             journal.notRun(name);
             throw journal.stop(null);

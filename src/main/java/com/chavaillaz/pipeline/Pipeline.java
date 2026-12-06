@@ -145,6 +145,10 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
         int next = 0;
         while (next < steps.size()) {
             SyncStep step = steps.get(next);
+            if (journal.ended()) {
+                // Cancelled with the step it is nested in, such as at its deadline: the steps left do not start
+                throw journal.endedBefore(step.name());
+            }
             ParallelGroup group = step.group();
             if (group == null) {
                 value = execute(step, value, journal);
@@ -423,7 +427,8 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
          * Adds steps running at once on an executor within a deadline, as {@link #parallel(Executor, UnaryOperator)}
          * does otherwise. The steps still running when it passes fail with a
          * {@link java.util.concurrent.TimeoutException} and are interrupted, the run not waiting for them to stop.
-         * Those still waiting for a thread fail the same way and never start.
+         * Those still waiting for a thread fail the same way and never start, and a pipeline nested in a late step
+         * starts no other step.
          *
          * @param executor The executor running the steps, which has to run each step it accepts, even while its
          *                 threads wait for a nested group, such as one starting a virtual thread per task

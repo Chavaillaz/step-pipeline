@@ -273,7 +273,7 @@ INFO  checkout [ORD-4711] succeeded in 316 ms: ✔ parse 2.0 ms, ✔ stock 120 m
   run fails with the `InterruptedException`.
 - **`parallel(executor, timeout, group)` gives the group a deadline**: the steps still running when it passes fail with
   a `TimeoutException` and are interrupted, the run not waiting for them to stop. Those still waiting for a thread
-  fail the same way and never start.
+  fail the same way and never start, and a pipeline nested in a late step starts no other step.
 - **The executor runs every step it accepts**, as the run waits for all of them: a step it refuses, such as when shut
   down, fails, while one it dropped silently would never end without a deadline.
 - **A bounded executor can run out of threads** when a step of a group waits for another group on that executor,

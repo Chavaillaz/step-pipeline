@@ -3,7 +3,6 @@ package com.chavaillaz.pipeline.future;
 import static java.util.Objects.requireNonNull;
 import static java.util.concurrent.CompletableFuture.failedFuture;
 
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
@@ -38,7 +37,7 @@ final class FutureSteps {
     static <T extends @Nullable Object> CompletableFuture<T> record(RunJournal journal, String name, StepKind kind,
                                                                     Factory<T> factory) {
         if (journal.ended()) {
-            return cancelled(name);
+            return failedFuture(journal.endedBefore(name));
         }
         if (!journal.mayStart(kind)) {
             journal.notRun(name);
@@ -78,18 +77,6 @@ final class FutureSteps {
             }
         });
         return recorded;
-    }
-
-    /**
-     * Gives the future of a step whose run ended before it, such as cancelled by its caller: the step does not run,
-     * the summary of its run being written already.
-     *
-     * @param name The name of the step
-     * @param <T>  The type of the value of the step
-     * @return The future, cancelled
-     */
-    static <T extends @Nullable Object> CompletableFuture<T> cancelled(String name) {
-        return failedFuture(new CancellationException("The run ended before the step " + name));
     }
 
     /**

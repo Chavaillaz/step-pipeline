@@ -205,6 +205,17 @@ public final class RunJournal {
     }
 
     /**
+     * Gives the exception refusing a step once the run ended, such as cancelled with the step it is nested in: the
+     * step does not start, the report of the run being built already.
+     *
+     * @param step The name of the step
+     * @return The exception
+     */
+    public CancellationException endedBefore(String step) {
+        return new CancellationException("The run ended before the step " + step);
+    }
+
+    /**
      * Starts a step, timed from now.
      *
      * @param name The name of the step

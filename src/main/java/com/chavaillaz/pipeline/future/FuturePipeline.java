@@ -182,7 +182,7 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
                                                               RunJournal journal) {
         if (journal.ended()) {
             // Cancelled while the step before ran: the steps left do not start, nor are their conditions evaluated
-            return FutureSteps.cancelled(step.name());
+            return failedFuture(journal.endedBefore(step.name()));
         }
         StepPredicate<Object> condition = step.condition();
         if (condition != null && journal.mayStart(step.kind())) {
