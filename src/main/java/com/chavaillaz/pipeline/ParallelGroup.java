@@ -2,8 +2,10 @@ package com.chavaillaz.pipeline;
 
 import static java.util.Objects.requireNonNull;
 import static java.util.concurrent.CompletableFuture.completedFuture;
+import static java.util.concurrent.TimeUnit.NANOSECONDS;
 
 import java.io.Serial;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
@@ -11,10 +13,12 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeoutException;
 
 import org.jspecify.annotations.Nullable;
 
 import com.chavaillaz.pipeline.Pipeline.SyncStep;
+import com.chavaillaz.pipeline.internal.Durations;
 import com.chavaillaz.pipeline.internal.Guard;
 import com.chavaillaz.pipeline.internal.Handoff;
 import com.chavaillaz.pipeline.internal.RunJournal;
@@ -28,9 +32,19 @@ import com.chavaillaz.pipeline.observer.ObservationScope;
 final class ParallelGroup {
 
     private final Executor executor;
+    private final @Nullable Duration timeout;
+    private final long timeoutNanos;
 
-    ParallelGroup(Executor executor) {
+    /**
+     * Creates a group.
+     *
+     * @param executor The executor running its steps
+     * @param timeout  How long its steps may take from its start, if limited
+     */
+    ParallelGroup(Executor executor, @Nullable Duration timeout) {
         this.executor = executor;
+        this.timeout = timeout;
+        this.timeoutNanos = timeout != null ? saturatedNanos(timeout) : Long.MAX_VALUE;
     }
 
     /**
@@ -43,6 +57,7 @@ final class ParallelGroup {
      * @throws Exception The exception ending the run, if any
      */
     void execute(List<SyncStep> members, @Nullable Object value, RunJournal journal) throws Exception {
+        long begin = System.nanoTime();
         // Decided before any of them starts: the steps of a group do not see the outcomes of each other
         List<Boolean> startable = members.stream().map(member -> journal.mayStart(member.kind())).toList();
         Handoff handoff = Handoff.capture();
@@ -58,7 +73,7 @@ final class ParallelGroup {
                 started.add(start);
             }
         }
-        List<@Nullable Throwable> errors = await(started);
+        List<@Nullable Throwable> errors = await(started, begin);
         Throwable failure = null;
         Throwable rejection = null;
         for (int i = 0; i < started.size(); i++) {
@@ -148,33 +163,67 @@ final class ParallelGroup {
      * Waits for the steps started to end, cancelling those still running when this thread is interrupted.
      *
      * @param started The steps started
+     * @param begin   When the group started, as {@link System#nanoTime()} gave it
      * @return The exception each step ended with, {@code null} for those that succeeded
      * @throws InterruptedException If this thread is interrupted while it waits
      */
-    private static List<@Nullable Throwable> await(List<Started> started) throws InterruptedException {
+    private List<@Nullable Throwable> await(List<Started> started, long begin) throws InterruptedException {
         List<@Nullable Throwable> errors = new ArrayList<>(started.size());
-        for (Started step : started) {
-            try {
-                errors.add(step.ending().get());
-            } catch (ExecutionException thrown) {
-                // Thrown out of the step rather than returned, such as an error of an observer the JVM cannot
-                // recover from
-                Throwable error = thrown.getCause();
-                step.record().end(error);
-                errors.add(error);
-            } catch (CancellationException cancelled) {
-                // Such as by an executor cancelling the tasks it holds once shut down
-                step.record().cancel();
-                errors.add(cancelled);
-            } catch (InterruptedException interrupted) {
-                for (Started running : started) {
-                    running.ending().cancel(true);
-                    running.record().cancel();
-                }
-                throw interrupted;
+        try {
+            for (Started step : started) {
+                errors.add(await(step, begin));
             }
+        } catch (InterruptedException interrupted) {
+            for (Started running : started) {
+                running.ending().cancel(true);
+                running.record().cancel();
+            }
+            throw interrupted;
         }
         return errors;
+    }
+
+    /**
+     * Waits for a step to end, failing it once the deadline of the group passed.
+     *
+     * @return The exception the step ended with, {@code null} when it succeeded
+     */
+    private @Nullable Throwable await(Started step, long begin) throws InterruptedException {
+        Future<@Nullable Throwable> ending = step.ending();
+        try {
+            if (timeout != null) {
+                try {
+                    return ending.get(Math.max(0, timeoutNanos - (System.nanoTime() - begin)), NANOSECONDS);
+                } catch (TimeoutException late) {
+                    TimeoutException expired = new TimeoutException("The step " + step.record().name()
+                            + " did not end within " + Durations.format(timeout));
+                    if (step.record().end(expired)) {
+                        // Interrupted, or kept from starting: an end of its own comes after the one of the deadline
+                        ending.cancel(true);
+                        return expired;
+                    }
+                    // Ended as the deadline passed: its own end stands, which its thread is about to give
+                }
+            }
+            return ending.get();
+        } catch (ExecutionException thrown) {
+            // Thrown out of the step rather than returned, such as an error of an observer the JVM cannot recover from
+            Throwable error = thrown.getCause();
+            step.record().end(error);
+            return error;
+        } catch (CancellationException cancelled) {
+            // Such as by an executor cancelling the tasks it holds once shut down
+            step.record().cancel();
+            return cancelled;
+        }
+    }
+
+    private static long saturatedNanos(Duration duration) {
+        try {
+            return duration.toNanos();
+        } catch (ArithmeticException tooLong) {
+            return Long.MAX_VALUE;
+        }
     }
 
     /**

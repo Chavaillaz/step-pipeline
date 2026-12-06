@@ -173,13 +173,13 @@ public final class StepRecord implements StepContext {
      * Ends the step with the exception it threw: rejected when the exception rejects the input, failed otherwise.
      *
      * @param error The exception
+     * @return {@code true} when this call ended the step, {@code false} when it had ended already
      */
-    public void end(Throwable error) {
+    public boolean end(Throwable error) {
         if (journal.options().isRejection(error)) {
-            finish(StepOutcome.REJECTED, Results.reasonOf(error), error);
-        } else {
-            finish(StepOutcome.FAILED, Results.describe(error), error);
+            return finish(StepOutcome.REJECTED, Results.reasonOf(error), error);
         }
+        return finish(StepOutcome.FAILED, Results.describe(error), error);
     }
 
     /**
@@ -226,14 +226,14 @@ public final class StepRecord implements StepContext {
         return requireNonNull(result);
     }
 
-    private void finish(StepOutcome outcome, @Nullable String reason, @Nullable Throwable error) {
+    private boolean finish(StepOutcome outcome, @Nullable String reason, @Nullable Throwable error) {
         RunJournal run = nested;
         // The run nested in the step ends before it, cancelled if still running, so that the step reports it whole
         RunReport report = run != null ? run.reportOrCancel() : null;
         StepResult ended;
         synchronized (this) {
             if (result != null) {
-                return;
+                return false;
             }
             Duration duration = Duration.ofNanos(Math.max(0, journal.ticker() - start));
             ended = new StepResult(name, outcome, duration, reason, error, attributes, notes, report);
@@ -247,6 +247,7 @@ public final class StepRecord implements StepContext {
         // Outside of the lock of the step: the journal takes its own, held while it cancels the steps still running
         journal.stepEnded(ended);
         observation.end(ended);
+        return true;
     }
 
 }

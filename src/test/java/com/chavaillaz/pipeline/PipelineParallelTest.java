@@ -1,6 +1,7 @@
 package com.chavaillaz.pipeline;
 
 import static com.chavaillaz.pipeline.Reports.outcomes;
+import static com.chavaillaz.pipeline.Reports.step;
 import static com.chavaillaz.pipeline.StepOutcome.CANCELLED;
 import static com.chavaillaz.pipeline.StepOutcome.FAILED;
 import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
@@ -590,6 +591,138 @@ class PipelineParallelTest {
     }
 
     @Nested
+    @DisplayName("Deadline")
+    class Deadline {
+
+        @Test
+        @DisplayName("Fails the steps still running at the deadline with a timeout, interrupting them")
+        void failsLateSteps() throws Exception {
+            CountDownLatch interrupted = new CountDownLatch(1);
+            Pipeline<String, Integer> pipeline = Pipeline.<String>builder("checkout")
+                    .options(options)
+                    .map("parse", Integer::parseInt)
+                    .parallel(executor, Duration.ofMillis(100), group -> group
+                            .step("stock", value -> {
+                            })
+                            .step("fraud", value -> {
+                                try {
+                                    new CountDownLatch(1).await();
+                                } catch (InterruptedException interruption) {
+                                    interrupted.countDown();
+                                    throw interruption;
+                                }
+                            }))
+                    .step("persist", value -> {
+                    })
+                    .build();
+
+            PipelineResult<Integer> result = pipeline.evaluate("4");
+
+            assertThat(result).isInstanceOfSatisfying(PipelineResult.Failed.class, failed -> assertThat(failed.error())
+                    .isInstanceOf(TimeoutException.class)
+                    .hasMessage("The step fraud did not end within 100 ms"));
+            assertThat(outcomes(writer.single())).containsExactly(tuple("parse", SUCCEEDED),
+                    tuple("stock", SUCCEEDED), tuple("fraud", FAILED), tuple("persist", NOT_RUN));
+            await(interrupted);
+        }
+
+        @Test
+        @DisplayName("Ends the run at the deadline without waiting for a step ignoring its interruption")
+        void leavesStepsBehind() throws Exception {
+            CountDownLatch release = new CountDownLatch(1);
+            CountDownLatch ended = new CountDownLatch(1);
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("checkout")
+                    .options(options)
+                    .parallel(executor, Duration.ofMillis(50), group -> group
+                            .step("stubborn", value -> {
+                                try {
+                                    release.await(TIMEOUT, SECONDS);
+                                } catch (InterruptedException ignored) {
+                                    // Goes on waiting, as some blocking calls do
+                                    release.await(TIMEOUT, SECONDS);
+                                }
+                                ended.countDown();
+                            }))
+                    .build();
+
+            PipelineResult<String> result = pipeline.evaluate("value");
+
+            assertThat(result).isInstanceOf(PipelineResult.Failed.class);
+            assertThat(ended.getCount()).isOne();
+            release.countDown();
+            await(ended);
+            assertThat(outcomes(writer.single())).containsExactly(tuple("stubborn", FAILED));
+        }
+
+        @Test
+        @DisplayName("Fails a step still waiting for a thread at the deadline, which then never runs")
+        void failsWaitingSteps() throws Exception {
+            ExecutorService single = Executors.newSingleThreadExecutor();
+            try {
+                AtomicBoolean ran = new AtomicBoolean();
+                Pipeline<String, String> pipeline = Pipeline.<String>builder("checkout")
+                        .options(options)
+                        .parallel(single, Duration.ofMillis(100), group -> group
+                                .step("fraud", value -> new CountDownLatch(1).await())
+                                .step("stock", value -> ran.set(true)))
+                        .build();
+
+                pipeline.evaluate("value");
+
+                RunReport report = writer.single();
+                assertThat(outcomes(report)).containsExactly(tuple("fraud", FAILED), tuple("stock", FAILED));
+                assertThat(step(report, "stock").reason())
+                        .isEqualTo("TimeoutException: The step stock did not end within 100 ms");
+                // The thread is free once the interruption stopped fraud: the task of stock, cancelled, does not run
+                single.submit(() -> {
+                }).get(TIMEOUT, SECONDS);
+                assertThat(ran).isFalse();
+            } finally {
+                single.shutdownNow();
+            }
+        }
+
+        @Test
+        @DisplayName("Cancels the run nested in a step the deadline ends, reporting it whole")
+        void cancelsNestedRun() {
+            Pipeline<String, String> screening = Pipeline.<String>builder("screening")
+                    .options(options)
+                    .step("lookup", value -> {
+                    })
+                    .step("score", value -> new CountDownLatch(1).await())
+                    .build();
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("checkout")
+                    .options(options)
+                    .parallel(executor, Duration.ofMillis(100), group -> group
+                            .step("screen", screening))
+                    .build();
+
+            pipeline.evaluate("value");
+
+            RunReport report = writer.single();
+            assertThat(outcomes(report)).containsExactly(tuple("screen", FAILED));
+            assertThat(outcomes(step(report, "screen").nested())).containsExactly(tuple("lookup", SUCCEEDED),
+                    tuple("score", CANCELLED));
+        }
+
+        @Test
+        @DisplayName("Rejects the value at the deadline when the options take a timeout for a rejection")
+        void rejectsLateRules() {
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("checkout")
+                    .options(options.toBuilder().rejectOn(TimeoutException.class).build())
+                    .parallel(executor, Duration.ofMillis(50), group -> group
+                            .rule("fraud", value -> new CountDownLatch(1).await()))
+                    .build();
+
+            PipelineResult<String> result = pipeline.evaluate("value");
+
+            assertThat(result).isInstanceOf(PipelineResult.Rejected.class);
+            assertThat(result.report().reason()).isEqualTo("The step fraud did not end within 50 ms");
+        }
+
+    }
+
+    @Nested
     @DisplayName("Builder")
     class Builder {
 
@@ -601,6 +734,19 @@ class PipelineParallelTest {
             assertThatNullPointerException().isThrownBy(() -> builder.parallel(null, group -> group));
             assertThatNullPointerException().isThrownBy(() -> builder.parallel(executor, null));
             assertThatNullPointerException().isThrownBy(() -> builder.parallel(executor, group -> null));
+        }
+
+        @Test
+        @DisplayName("Refuses a missing deadline, or one that is not positive")
+        void refusesDeadline() {
+            Pipeline.Builder<String, String> builder = Pipeline.<String>builder("deadline").options(options);
+
+            assertThatNullPointerException().isThrownBy(() -> builder.parallel(executor, null, group -> group));
+            assertThatIllegalArgumentException()
+                    .isThrownBy(() -> builder.parallel(executor, Duration.ZERO, group -> group))
+                    .withMessage("The timeout of a group must be positive: PT0S");
+            assertThatIllegalArgumentException()
+                    .isThrownBy(() -> builder.parallel(executor, Duration.ofMillis(-1), group -> group));
         }
 
         @Test

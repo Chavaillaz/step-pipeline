@@ -3,6 +3,7 @@ package com.chavaillaz.pipeline;
 import static com.chavaillaz.pipeline.internal.RunSettings.requireName;
 import static java.util.Objects.requireNonNull;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executor;
@@ -415,10 +416,33 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
          * @return The builder
          */
         public Builder<I, O> parallel(Executor executor, UnaryOperator<Group<O>> group) {
+            return parallel(new ParallelGroup(requireNonNull(executor, "executor"), null), group);
+        }
+
+        /**
+         * Adds steps running at once on an executor within a deadline, as {@link #parallel(Executor, UnaryOperator)}
+         * does otherwise. The steps still running when it passes, or still waiting for a thread, are interrupted and
+         * fail with a {@link java.util.concurrent.TimeoutException}, the run not waiting for them to stop.
+         *
+         * @param executor The executor running the steps, which has to run each step it accepts, even while its
+         *                 threads wait for a nested group, such as one starting a virtual thread per task
+         * @param timeout  How long the steps may take, from the start of the group
+         * @param group    The function declaring the steps
+         * @return The builder
+         * @throws IllegalArgumentException If the timeout is not positive
+         */
+        public Builder<I, O> parallel(Executor executor, Duration timeout, UnaryOperator<Group<O>> group) {
             requireNonNull(executor, "executor");
+            requireNonNull(timeout, "timeout");
+            if (timeout.isNegative() || timeout.isZero()) {
+                throw new IllegalArgumentException("The timeout of a group must be positive: " + timeout);
+            }
+            return parallel(new ParallelGroup(executor, timeout), group);
+        }
+
+        private Builder<I, O> parallel(ParallelGroup parallel, UnaryOperator<Group<O>> group) {
             Group<O> declared = requireNonNull(requireNonNull(group, "group").apply(new Group<>(List.of(), -1)),
                     "The function declaring the group gave none");
-            ParallelGroup parallel = new ParallelGroup(executor);
             List<SyncStep> members = declared.steps.stream().map(step -> step.in(parallel)).toList();
             return new Builder<>(definition.withSteps(members));
         }
