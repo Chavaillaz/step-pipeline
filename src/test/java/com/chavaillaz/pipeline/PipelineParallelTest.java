@@ -710,6 +710,46 @@ class PipelineParallelTest {
         }
 
         @Test
+        @DisplayName("Cancels the steps started once a condition is interrupted, the run keeping its interruption")
+        void stopsAtInterruptedCondition() throws Exception {
+            CountDownLatch reserving = new CountDownLatch(1);
+            CountDownLatch interrupted = new CountDownLatch(1);
+            AtomicBoolean notified = new AtomicBoolean();
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("checkout")
+                    .options(options)
+                    .parallel(executor, group -> group
+                            .step("reserve", value -> {
+                                reserving.countDown();
+                                try {
+                                    new CountDownLatch(1).await(TIMEOUT, SECONDS);
+                                } catch (InterruptedException interruption) {
+                                    interrupted.countDown();
+                                    throw interruption;
+                                }
+                            })
+                            .step("fraud", value -> {
+                            })
+                            .when(value -> {
+                                // As a lookup waiting on its thread does once the thread is interrupted
+                                await(reserving);
+                                throw new InterruptedException("Lookup interrupted");
+                            })
+                            .step("notify", value -> notified.set(true)))
+                    .build();
+
+            PipelineResult<String> result = pipeline.evaluate("value");
+
+            assertThat(Thread.interrupted()).isTrue();
+            assertThat(result).isInstanceOfSatisfying(PipelineResult.Failed.class, failed -> assertThat(failed.error())
+                    .isInstanceOf(InterruptedException.class)
+                    .hasMessage("Lookup interrupted"));
+            assertThat(outcomes(writer.single())).containsExactly(tuple("reserve", CANCELLED),
+                    tuple("fraud", FAILED), tuple("notify", NOT_RUN));
+            await(interrupted);
+            assertThat(notified).isFalse();
+        }
+
+        @Test
         @DisplayName("Fails with the interruption of the thread of a step, kept there rather than given to the run")
         void leavesRunUninterrupted() throws Exception {
             AtomicBoolean keptByStep = new AtomicBoolean();

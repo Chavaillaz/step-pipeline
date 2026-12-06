@@ -62,16 +62,22 @@ final class ParallelGroup {
         List<Boolean> startable = members.stream().map(member -> journal.mayStart(member.kind())).toList();
         Handoff handoff = Handoff.capture();
         List<Started> started = new ArrayList<>();
-        for (int i = 0; i < members.size(); i++) {
-            SyncStep member = members.get(i);
-            if (!startable.get(i)) {
-                journal.notRun(member.name());
-                continue;
+        try {
+            for (int i = 0; i < members.size(); i++) {
+                SyncStep member = members.get(i);
+                if (!startable.get(i)) {
+                    journal.notRun(member.name());
+                    continue;
+                }
+                Started start = start(member, value, journal, handoff, begin);
+                if (start != null) {
+                    started.add(start);
+                }
             }
-            Started start = start(member, value, journal, handoff, begin);
-            if (start != null) {
-                started.add(start);
-            }
+        } catch (InterruptedException interrupted) {
+            // A condition interrupted on the thread of the run: the group stops as it would while waiting for its steps
+            cancel(started);
+            throw interrupted;
         }
         List<@Nullable Throwable> errors = await(started, begin);
         Throwable failure = null;
@@ -104,9 +110,10 @@ final class ParallelGroup {
      * Starts a step of the group on the executor, unless its condition does not hold.
      *
      * @return The step started, or {@code null} when skipped
+     * @throws InterruptedException If its condition is interrupted, on the thread of the run
      */
     private @Nullable Started start(SyncStep member, @Nullable Object value, RunJournal journal,
-                                    Handoff handoff, long begin) {
+                                    Handoff handoff, long begin) throws InterruptedException {
         StepPredicate<Object> condition = member.condition();
         if (condition != null) {
             boolean applies;
@@ -115,6 +122,9 @@ final class ParallelGroup {
             } catch (Throwable error) {
                 StepRecord record = journal.startStep(member.name(), member.kind());
                 record.end(error);
+                if (error instanceof InterruptedException interrupted) {
+                    throw interrupted;
+                }
                 return new Started(record, completedFuture(error));
             }
             if (!applies) {
