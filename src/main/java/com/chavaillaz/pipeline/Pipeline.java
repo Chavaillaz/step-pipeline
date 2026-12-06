@@ -409,8 +409,8 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
          * {@link RejectionPolicy} has it. Interrupted while it waits for them, the thread of the run cancels those
          * still running. A {@link #when(StepPredicate)} following this call conditions all of them.
          *
-         * @param executor The executor running the steps, which has to run each step it accepts, such as one
-         *                 starting a virtual thread per task
+         * @param executor The executor running the steps, which has to run each step it accepts, even while its
+         *                 threads wait for a nested group, such as one starting a virtual thread per task
          * @param group    The function declaring the steps
          * @return The builder
          */

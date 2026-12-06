@@ -273,6 +273,9 @@ INFO  checkout [ORD-4711] succeeded in 316 ms: ✔ parse 2.0 ms, ✔ stock 120 m
   run fails with the `InterruptedException`.
 - **The executor runs every step it accepts**, as the run waits for all of them: a step it refuses, such as when shut
   down, fails, while one it dropped silently would never end.
+- **A bounded executor can run out of threads** when a step of a group waits for another group on that executor,
+  such as the group of a nested pipeline: the outer steps hold the threads the inner ones wait for, and the run never
+  ends. An executor starting a virtual thread per task has no such limit.
 
 Reactor, Mutiny and `CompletableFuture` pipelines run steps at once in their body instead, such as with `Mono.zip` or
 `thenCombine`.
