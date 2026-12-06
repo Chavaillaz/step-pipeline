@@ -1,0 +1,206 @@
+package com.chavaillaz.pipeline;
+
+import static java.util.Objects.requireNonNull;
+import static java.util.concurrent.CompletableFuture.completedFuture;
+
+import java.io.Serial;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+
+import org.jspecify.annotations.Nullable;
+
+import com.chavaillaz.pipeline.Pipeline.SyncStep;
+import com.chavaillaz.pipeline.internal.Guard;
+import com.chavaillaz.pipeline.internal.Handoff;
+import com.chavaillaz.pipeline.internal.RunJournal;
+import com.chavaillaz.pipeline.internal.StepRecord;
+import com.chavaillaz.pipeline.observer.ObservationScope;
+
+/**
+ * The steps a call to {@link Pipeline.Builder#parallel(Executor, java.util.function.UnaryOperator)} declared, marked
+ * with the same group: two calls give two groups, run one after the other, even on the same executor.
+ */
+final class ParallelGroup {
+
+    private final Executor executor;
+
+    ParallelGroup(Executor executor) {
+        this.executor = executor;
+    }
+
+    /**
+     * Runs the steps of the group at once, then ends the run as the first of them ending it would: the first
+     * failure in their order, otherwise the first rejection the run does not go on after.
+     *
+     * @param members The steps of the group
+     * @param value   The value they are given
+     * @param journal The journal of the run
+     * @throws Exception The exception ending the run, if any
+     */
+    void execute(List<SyncStep> members, @Nullable Object value, RunJournal journal) throws Exception {
+        // Decided before any of them starts: the steps of a group do not see the outcomes of each other
+        List<Boolean> startable = members.stream().map(member -> journal.mayStart(member.kind())).toList();
+        Handoff handoff = Handoff.capture();
+        List<Started> started = new ArrayList<>();
+        for (int i = 0; i < members.size(); i++) {
+            SyncStep member = members.get(i);
+            if (!startable.get(i)) {
+                journal.notRun(member.name());
+                continue;
+            }
+            Started start = start(member, value, journal, handoff);
+            if (start != null) {
+                started.add(start);
+            }
+        }
+        List<@Nullable Throwable> errors = await(started);
+        Throwable failure = null;
+        Throwable rejection = null;
+        for (int i = 0; i < started.size(); i++) {
+            Throwable error = errors.get(i);
+            if (error == null) {
+                continue;
+            }
+            // The JVM cannot go on after such an error, whatever the failures of the steps before it
+            Guard.rethrowFatal(error);
+            StepRecord record = started.get(i).record();
+            if (record.outcome() != StepOutcome.REJECTED) {
+                failure = failure != null ? failure : error;
+            } else if (!record.continuesRun()) {
+                rejection = rejection != null ? rejection : error;
+            }
+        }
+        Throwable ending = failure != null ? failure : rejection;
+        if (ending != null) {
+            throw new Relayed(ending);
+        }
+        if (startable.contains(false)) {
+            // The rejection recorded before the group ends the run after it, as it would before such a step
+            throw journal.stop(null);
+        }
+    }
+
+    /**
+     * Starts a step of the group on the executor, unless its condition does not hold.
+     *
+     * @return The step started, or {@code null} when skipped
+     */
+    private @Nullable Started start(SyncStep member, @Nullable Object value, RunJournal journal,
+                                    Handoff handoff) {
+        StepPredicate<Object> condition = member.condition();
+        if (condition != null) {
+            boolean applies;
+            try {
+                applies = condition.test(value);
+            } catch (Throwable error) {
+                StepRecord record = journal.startStep(member.name(), member.kind());
+                record.end(error);
+                return new Started(record, completedFuture(error));
+            }
+            if (!applies) {
+                journal.skip(member.name());
+                return null;
+            }
+        }
+        StepRecord record = journal.startStep(member.name(), member.kind());
+        FutureTask<@Nullable Throwable> task = new FutureTask<>(() -> run(member, value, record, handoff));
+        try {
+            executor.execute(task);
+        } catch (Throwable refused) {
+            // Such as an executor shut down: the step fails, the others running still
+            record.end(refused);
+            return new Started(record, completedFuture(refused));
+        }
+        return new Started(record, task);
+    }
+
+    /**
+     * Runs a step of the group, on a thread of the executor.
+     *
+     * @return The exception the step ended with, {@code null} when it succeeded
+     */
+    private static @Nullable Throwable run(SyncStep member, @Nullable Object value, StepRecord record,
+                                           Handoff handoff) {
+        ObservationScope scope = handoff.enter(record);
+        try {
+            member.action().apply(value, record);
+            record.succeed();
+            return null;
+        } catch (Throwable error) {
+            // A check that did not hold ended its step already: the stop it throws leaves it as it is
+            record.end(error);
+            if (error instanceof InterruptedException) {
+                // Kept for the executor this thread belongs to, rather than given to the thread of the run
+                Thread.currentThread().interrupt();
+            }
+            return error;
+        } finally {
+            scope.close();
+        }
+    }
+
+    /**
+     * Waits for the steps started to end, cancelling those still running when this thread is interrupted.
+     *
+     * @param started The steps started
+     * @return The exception each step ended with, {@code null} for those that succeeded
+     * @throws InterruptedException If this thread is interrupted while it waits
+     */
+    private static List<@Nullable Throwable> await(List<Started> started) throws InterruptedException {
+        List<@Nullable Throwable> errors = new ArrayList<>(started.size());
+        for (Started step : started) {
+            try {
+                errors.add(step.ending().get());
+            } catch (ExecutionException thrown) {
+                // Thrown out of the step rather than returned, such as an error of an observer the JVM cannot
+                // recover from
+                Throwable error = thrown.getCause();
+                step.record().end(error);
+                errors.add(error);
+            } catch (CancellationException cancelled) {
+                // Such as by an executor cancelling the tasks it holds once shut down
+                step.record().cancel();
+                errors.add(cancelled);
+            } catch (InterruptedException interrupted) {
+                for (Started running : started) {
+                    running.ending().cancel(true);
+                    running.record().cancel();
+                }
+                throw interrupted;
+            }
+        }
+        return errors;
+    }
+
+    /**
+     * A step of a group once started: its record, and the future of the exception it ends with, {@code null} when it
+     * succeeds.
+     */
+    private record Started(StepRecord record, Future<@Nullable Throwable> ending) {
+    }
+
+    /**
+     * Carries the exception a step of a group ends the run with to the thread of the run, which does not take the
+     * interruption of the thread of the step for its own.
+     */
+    static final class Relayed extends RuntimeException {
+
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        private Relayed(Throwable error) {
+            super(null, error, false, false);
+        }
+
+        Throwable error() {
+            return requireNonNull(getCause());
+        }
+
+    }
+
+}
