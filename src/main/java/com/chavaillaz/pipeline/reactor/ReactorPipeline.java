@@ -159,7 +159,8 @@ public final class ReactorPipeline<I, O> {
         // One operator runs the steps in turn: an operator per step would nest their signals in the stack, as deep as
         // the steps are many when they complete at once. Counting them without prefetch holds none of them, which a
         // failure would give to the discard hook of the subscriber
-        AtomicReference<Object> value = new AtomicReference<>(input);
+        AtomicReference<Object> value = new AtomicReference<>(
+                requireNonNull(input, "The input of the run is null, which Reactor does not carry"));
         return Flux.range(0, steps.size())
                 .concatMap(index -> execute(steps.get(index), value.get(), journal).doOnNext(value::set), 0)
                 .then(Mono.fromSupplier(value::get));

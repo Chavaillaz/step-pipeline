@@ -163,6 +163,19 @@ class ReactorPipelineTest {
         }
 
         @Test
+        @DisplayName("Fails a run given no input before any step, as Reactor carries no null")
+        void failsNullInput() {
+            String tombstone = null;
+
+            PipelineResult<Integer> result = intake.evaluate(tombstone).block();
+
+            assertThat(result).isInstanceOfSatisfying(PipelineResult.Failed.class,
+                    failed -> assertThat(failed.error()).isInstanceOf(NullPointerException.class));
+            assertThat(outcomes(result.report())).containsExactly(tuple("parse", NOT_RUN),
+                    tuple("positive", NOT_RUN), tuple("double", NOT_RUN), tuple("persist", NOT_RUN));
+        }
+
+        @Test
         @DisplayName("Fails with the exception a step failed with, unchanged, even checked")
         void failsUnchanged() {
             IOException thrown = new IOException("Disk full");
