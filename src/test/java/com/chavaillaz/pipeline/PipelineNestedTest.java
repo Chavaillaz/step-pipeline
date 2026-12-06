@@ -342,6 +342,48 @@ class PipelineNestedTest {
         }
 
         @Test
+        @DisplayName("Makes the step running a nested run current again, in MDC too, once a nested step ends")
+        void restoresOuterStep() {
+            Map<String, @Nullable String> fields = new LinkedHashMap<>();
+            Pipeline<Integer, Integer> nested = Pipeline.<Integer>builder("order-validation")
+                    .options(options)
+                    .body((amount, run) -> {
+                        int checked = run.step("amount", () -> amount);
+                        fields.put("current", StepContext.current().name());
+                        fields.put("step", MDC.get("pipeline.step"));
+                        StepContext.current().attribute("checked", true);
+                        return checked;
+                    });
+
+            intake(nested).run("4");
+
+            assertThat(fields).containsOnly(entry("current", "validate"), entry("step", "validate"));
+            assertThat(step(writer.single(), "validate").attributes()).containsOnly(entry("checked", true));
+        }
+
+        @Test
+        @DisplayName("Puts the fields of a nested run in MDC with the prefix of the outermost run")
+        void usesOuterPrefix() {
+            Map<String, @Nullable String> fields = new LinkedHashMap<>();
+            Pipeline<Integer, Integer> nested = Pipeline.<Integer>builder("order-validation")
+                    .options(options)
+                    .body((amount, run) -> {
+                        fields.put("outer", MDC.get("order.step"));
+                        fields.put("own", MDC.get("pipeline.step"));
+                        return amount;
+                    });
+            Pipeline<String, Integer> intake = Pipeline.<String>builder("order-intake")
+                    .options(options.toBuilder().fieldPrefix("order.").build())
+                    .map("parse", Integer::parseInt)
+                    .pipeline("validate", nested)
+                    .build();
+
+            intake.run("4");
+
+            assertThat(fields).containsOnly(entry("outer", "validate"), entry("own", null));
+        }
+
+        @Test
         @DisplayName("Keeps the values the nested run and its steps record in its own report")
         void recordsNestedValues() {
             Pipeline<Integer, Integer> nested = Pipeline.<Integer>builder("order-validation")

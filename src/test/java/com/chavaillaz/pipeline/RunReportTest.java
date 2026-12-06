@@ -25,6 +25,13 @@ class RunReportTest {
             .build();
 
     @Test
+    @DisplayName("Tells a step ran, whatever its outcome, unless it was skipped or not run")
+    void tellsStepsRan() {
+        assertThat(StepOutcome.values()).filteredOn(outcome -> StepResult.of("step", outcome).ran()).containsExactly(
+                StepOutcome.SUCCEEDED, StepOutcome.REJECTED, StepOutcome.FAILED, StepOutcome.CANCELLED);
+    }
+
+    @Test
     @DisplayName("Finds a step by its name")
     void findsStep() {
         RunReport report = intake.evaluate("4").report();

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
 import java.time.Duration;
+import java.util.function.Predicate;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -38,7 +39,8 @@ class PipelineOptionsTest {
         assertThat(options.summaryWriter()).isNull();
         assertThat(options.observers()).isEmpty();
         assertThat(options.isRejection(new IllegalArgumentException("not given"))).isFalse();
-        assertThat(options.ticker().getAsLong()).isPositive();
+        long before = System.nanoTime();
+        assertThat(options.ticker().getAsLong()).isBetween(before, System.nanoTime());
     }
 
     @Test
@@ -129,9 +131,10 @@ class PipelineOptionsTest {
     }
 
     @Test
-    @DisplayName("Refuses a length kept that is not positive")
+    @DisplayName("Refuses a length kept that is not positive, one character being the shortest")
     void refusesLength() {
         assertThatIllegalArgumentException().isThrownBy(() -> PipelineOptions.builder().maxValueLength(0));
+        assertThat(PipelineOptions.builder().maxValueLength(1).build().maxValueLength()).isEqualTo(1);
     }
 
     @Test
@@ -163,6 +166,25 @@ class PipelineOptionsTest {
         assertThatNullPointerException().isThrownBy(() -> builder.summaryWriter(null)).withMessage("summaryWriter");
         assertThatNullPointerException().isThrownBy(() -> builder.observer(null)).withMessage("observer");
         assertThatNullPointerException().isThrownBy(() -> builder.ticker(null)).withMessage("ticker");
+        assertThatNullPointerException().isThrownBy(() -> builder.slowRun(null, Level.WARN)).withMessage("threshold");
+        assertThatNullPointerException().isThrownBy(() -> builder.slowRun(Duration.ofSeconds(1), null))
+                .withMessage("level");
+        assertThatNullPointerException().isThrownBy(() -> builder.rejectOn((Class<? extends Throwable>) null))
+                .withMessage("type");
+        assertThatNullPointerException().isThrownBy(() -> builder.rejectOn((Predicate<Throwable>) null))
+                .withMessage("condition");
+    }
+
+    @Test
+    @DisplayName("Keeps the settings it was built with when its builder changes afterward")
+    void keepsSettings() {
+        PipelineOptions.Builder builder = PipelineOptions.builder().level(Outcome.FAILED, Level.WARN);
+        PipelineOptions options = builder.build();
+
+        builder.level(Outcome.FAILED, Level.DEBUG).rejectOn(IllegalArgumentException.class);
+
+        assertThat(options.level(Outcome.FAILED)).isEqualTo(Level.WARN);
+        assertThat(options.isRejection(new IllegalArgumentException("late"))).isFalse();
     }
 
 }

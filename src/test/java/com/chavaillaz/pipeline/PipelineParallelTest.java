@@ -702,6 +702,23 @@ class PipelineParallelTest {
         }
 
         @Test
+        @DisplayName("Waits for the steps ending before the deadline, each keeping its own outcome")
+        void waitsForStepsInTime() {
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("checkout")
+                    .options(options)
+                    .parallel(executor, Duration.ofSeconds(TIMEOUT), group -> group
+                            .step("stock", value -> Thread.sleep(50))
+                            .step("fraud", value -> {
+                                Thread.sleep(50);
+                                throw new IllegalStateException("Card refused");
+                            }))
+                    .build();
+
+            assertThatIllegalStateException().isThrownBy(() -> pipeline.run("4")).withMessage("Card refused");
+            assertThat(outcomes(writer.single())).containsExactly(tuple("stock", SUCCEEDED), tuple("fraud", FAILED));
+        }
+
+        @Test
         @DisplayName("Ends the run at the deadline without waiting for a step ignoring its interruption")
         void leavesStepsBehind() throws Exception {
             CountDownLatch release = new CountDownLatch(1);

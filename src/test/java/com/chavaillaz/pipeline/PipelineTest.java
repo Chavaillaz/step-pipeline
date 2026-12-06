@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
@@ -17,7 +18,13 @@ import java.io.Serial;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -137,13 +144,51 @@ class PipelineTest {
         void recordsEachRun() {
             Pipeline<String, Integer> pipeline = Pipeline.<String>builder("reused")
                     .options(options)
+                    .key(value -> value)
                     .map("parse", Integer::parseInt)
                     .build();
 
-            pipeline.run("1");
-            pipeline.run("2");
+            assertThat(pipeline.run("1")).isEqualTo(1);
+            assertThatThrownBy(() -> pipeline.run("one")).isInstanceOf(NumberFormatException.class);
+            assertThat(pipeline.run("2")).isEqualTo(2);
 
-            assertThat(writer.reports()).hasSize(2);
+            assertThat(writer.reports()).extracting(RunReport::key, RunReport::outcome).containsExactly(
+                    tuple("1", Outcome.SUCCEEDED), tuple("one", Outcome.FAILED), tuple("2", Outcome.SUCCEEDED));
+            assertThat(writer.reports()).allSatisfy(report -> assertThat(report.steps()).hasSize(1));
+        }
+
+        @Test
+        @DisplayName("Runs on several threads at once, each run recording its own steps")
+        void runsConcurrently() throws Exception {
+            int runs = 8;
+            CyclicBarrier together = new CyclicBarrier(runs);
+            Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("shared")
+                    .options(options)
+                    .key(String::valueOf)
+                    .map("double", value -> {
+                        StepContext.current().attribute("input", value);
+                        together.await(10, TimeUnit.SECONDS);
+                        return value * 2;
+                    })
+                    .check("even", value -> value % 2 == 0, "odd")
+                    .build();
+            ExecutorService executor = Executors.newFixedThreadPool(runs);
+            try {
+                List<Future<Integer>> results = IntStream.range(0, runs)
+                        .mapToObj(input -> executor.submit(() -> pipeline.run(input)))
+                        .toList();
+                for (int input = 0; input < runs; input++) {
+                    assertThat(results.get(input).get(10, TimeUnit.SECONDS)).isEqualTo(input * 2);
+                }
+            } finally {
+                executor.shutdownNow();
+            }
+
+            assertThat(writer.reports()).hasSize(runs).allSatisfy(report -> {
+                assertThat(outcomes(report)).containsExactly(tuple("double", SUCCEEDED), tuple("even", SUCCEEDED));
+                assertThat(report.steps().getFirst().attributes())
+                        .containsOnly(entry("input", Integer.valueOf(report.key())));
+            });
         }
 
     }
@@ -463,9 +508,9 @@ class PipelineTest {
         }
 
         @Test
-        @DisplayName("Fails the step whose condition throws")
+        @DisplayName("Fails the step whose condition throws, and goes on past a rule whose condition rejects")
         void failsCondition() {
-            Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("conditions")
+            Pipeline<Integer, Integer> failing = Pipeline.<Integer>builder("conditions")
                     .options(options)
                     .step("alert", value -> {
                     })
@@ -473,9 +518,21 @@ class PipelineTest {
                         throw new IllegalStateException("No threshold");
                     })
                     .build();
+            Pipeline<Integer, Integer> rejecting = Pipeline.<Integer>builder("rejecting")
+                    .options(options)
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .rule("known", value -> {
+                    })
+                    .when(value -> {
+                        throw new RejectedException("unknown");
+                    })
+                    .check("positive", value -> value > 0, "must be positive")
+                    .build();
 
-            assertThatIllegalStateException().isThrownBy(() -> pipeline.run(1)).withMessage("No threshold");
-            assertThat(outcomes(writer.single())).containsExactly(tuple("alert", FAILED));
+            assertThatIllegalStateException().isThrownBy(() -> failing.run(1)).withMessage("No threshold");
+            assertThat(outcomes(writer.reports().getFirst())).containsExactly(tuple("alert", FAILED));
+            assertThat(outcomes(rejecting.evaluate(1).report()))
+                    .containsExactly(tuple("known", REJECTED), tuple("positive", SUCCEEDED));
         }
 
         @Test
@@ -532,11 +589,33 @@ class PipelineTest {
         }
 
         @Test
-        @DisplayName("Throws a rejection with every reason when run")
+        @DisplayName("Throws a rejection with every reason when run, caused by the rejection a rule threw")
         void throwsEveryReason() {
             assertThatThrownBy(() -> pipeline.run(-101))
                     .isInstanceOf(RejectedException.class)
-                    .hasMessage("validation rejected by positive, even: must be positive; must be even");
+                    .hasMessage("validation rejected by positive, even: must be positive; must be even")
+                    .cause()
+                    .isInstanceOf(RejectedException.class)
+                    .hasMessage("must be even");
+        }
+
+        @Test
+        @DisplayName("Stops at once when a step that is not a rule rejects the input, running no rule after it")
+        void stopsAtRejectingStep() {
+            Pipeline<Integer, Integer> reservation = Pipeline.<Integer>builder("reservation")
+                    .options(options)
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .step("reserve", value -> {
+                        throw new RejectedException("out of stock");
+                    })
+                    .check("positive", value -> value > 0, "must be positive")
+                    .build();
+
+            PipelineResult<Integer> result = reservation.evaluate(-1);
+
+            assertThat(outcomes(result.report()))
+                    .containsExactly(tuple("reserve", REJECTED), tuple("positive", NOT_RUN));
+            assertThat(result.report().reason()).isEqualTo("out of stock");
         }
 
         @Test

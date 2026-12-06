@@ -37,7 +37,7 @@ class DurationsTest {
     @DisplayName("Writes a negative duration as none, and one too long for nanoseconds as the longest")
     void boundsDurations() {
         assertThat(Durations.format(Duration.ofMillis(-5))).isEqualTo("<0.1 ms");
-        assertThat(Durations.format(Duration.ofDays(400_000))).endsWith(" s");
+        assertThat(Durations.format(Duration.ofDays(400_000))).isEqualTo("153722867 min 17 s");
         assertThat(Durations.format(Duration.ofDays(-400_000))).isEqualTo("<0.1 ms");
     }
 

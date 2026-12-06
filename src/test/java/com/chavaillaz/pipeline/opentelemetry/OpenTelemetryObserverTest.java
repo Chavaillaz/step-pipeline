@@ -30,6 +30,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
+import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.StepContext;
@@ -252,9 +253,13 @@ class OpenTelemetryObserverTest {
     @Test
     @DisplayName("Records the durations of the runs and of the steps by name and outcome")
     void recordsDurations() {
+        ManualTicker ticker = new ManualTicker();
         Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("measured")
-                .options(options(observer()))
-                .check("positive", value -> value > 0, "must be positive")
+                .options(options(observer()).toBuilder().ticker(ticker).build())
+                .check("positive", value -> {
+                    ticker.advanceMillis(1500);
+                    return value > 0;
+                }, "must be positive")
                 .build();
 
         pipeline.evaluate(1);
@@ -265,11 +270,13 @@ class OpenTelemetryObserverTest {
         assertThat(points(steps, "measured"))
                 .extracting(point -> point.getAttributes().get(stringKey("pipeline.outcome")),
                         point -> point.getAttributes().get(stringKey("pipeline.step")),
-                        HistogramPointData::getCount)
-                .containsExactlyInAnyOrder(tuple("succeeded", "positive", 1L), tuple("rejected", "positive", 1L));
+                        HistogramPointData::getCount, HistogramPointData::getSum)
+                .containsExactlyInAnyOrder(
+                        tuple("succeeded", "positive", 1L, 1.5), tuple("rejected", "positive", 1L, 1.5));
         assertThat(points(metric("pipeline.run.duration"), "measured"))
-                .extracting(point -> point.getAttributes().get(stringKey("pipeline.outcome")))
-                .containsExactlyInAnyOrder("succeeded", "rejected");
+                .extracting(point -> point.getAttributes().get(stringKey("pipeline.outcome")),
+                        HistogramPointData::getSum)
+                .containsExactlyInAnyOrder(tuple("succeeded", 1.5), tuple("rejected", 1.5));
     }
 
     @Test

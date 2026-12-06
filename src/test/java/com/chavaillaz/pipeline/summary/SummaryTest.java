@@ -90,6 +90,21 @@ class SummaryTest {
         }
 
         @Test
+        @DisplayName("Logs no stack trace for a run rejected with an exception of the application")
+        void rejectedWithException() {
+            Pipeline<String, Integer> parsing = Pipeline.<String>builder("parsing")
+                    .options(PipelineOptions.builder().ticker(ticker).rejectOn(NumberFormatException.class).build())
+                    .map("parse", Integer::parseInt)
+                    .build();
+
+            assertThatThrownBy(() -> parsing.run("four")).isInstanceOf(NumberFormatException.class);
+
+            LogEvent event = logs.single("com.chavaillaz.pipeline.parsing");
+            assertThat(event.getLevel()).isEqualTo(Level.WARN);
+            assertThat(event.getThrown()).isNull();
+        }
+
+        @Test
         @DisplayName("Writes the steps of a nested pipeline within its step, and no summary of its own")
         void nested() {
             Pipeline<Integer, Integer> validation = Pipeline.<Integer>builder("order-validation")
@@ -188,6 +203,31 @@ class SummaryTest {
 
             assertThat(logs.message("com.chavaillaz.pipeline.collapsed")).isEqualTo(
                     "collapsed rejected by d in 3.0 ms: ✔ 3 steps 3.0 ms, ✘ d <0.1 ms (nope), · 2 steps");
+        }
+
+        @Test
+        @DisplayName("Counts together only the steps of one outcome, a step with something to show staying on its own")
+        void collapsesPlainSteps() {
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("collapsed")
+                    .options(PipelineOptions.builder().ticker(ticker).collapseSteps(true).build())
+                    .step("a", value -> ticker.advanceMillis(1))
+                    .step("b", value -> ticker.advanceMillis(1))
+                    .step("c", value -> StepContext.current().attribute("customer", "C-42"))
+                    .step("d", value -> ticker.advanceMillis(1))
+                    .step("e", value -> ticker.advanceMillis(1))
+                    .step("f", value -> {
+                    })
+                    .when(value -> false)
+                    .step("g", value -> {
+                    })
+                    .when(value -> false)
+                    .step("h", value -> ticker.advanceMillis(1))
+                    .build();
+
+            pipeline.run("value");
+
+            assertThat(logs.message("com.chavaillaz.pipeline.collapsed")).isEqualTo("collapsed succeeded in 5.0 ms: "
+                    + "✔ 2 steps 2.0 ms, ✔ c <0.1 ms (customer=C-42), ✔ 2 steps 2.0 ms, ○ 2 steps, ✔ h 1.0 ms");
         }
 
         @Test
@@ -304,6 +344,31 @@ class SummaryTest {
                     .containsEntry("p_outcome", "SUCCEEDED")
                     .doesNotContainKey("p_step")
                     .doesNotContainKey("p_reason");
+        }
+
+        @Test
+        @DisplayName("Puts the attributes of the run, of the runs nested in it and of their steps in MDC")
+        void putsNestedAttributes() {
+            Pipeline<Integer, Integer> validation = Pipeline.<Integer>builder("order-validation")
+                    .body((amount, run) -> {
+                        run.attribute("rules", 3);
+                        return run.step("amount", () -> {
+                            StepContext.current().attribute("limit", 100);
+                            return amount;
+                        });
+                    });
+            Pipeline<String, Integer> pipeline = Pipeline.<String>builder("nesting")
+                    .body((input, run) -> {
+                        run.attribute("source", "queue");
+                        return run.pipeline("validate", validation, Integer.parseInt(input));
+                    });
+
+            pipeline.run("4");
+
+            assertThat(logs.fields("com.chavaillaz.pipeline.nesting"))
+                    .containsEntry("pipeline.source", "queue")
+                    .containsEntry("pipeline.rules", "3")
+                    .containsEntry("pipeline.limit", "100");
         }
 
         @Test

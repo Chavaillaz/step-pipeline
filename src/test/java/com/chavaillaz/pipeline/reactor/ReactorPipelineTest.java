@@ -1,6 +1,7 @@
 package com.chavaillaz.pipeline.reactor;
 
 import static com.chavaillaz.pipeline.Reports.outcomes;
+import static com.chavaillaz.pipeline.Reports.step;
 import static com.chavaillaz.pipeline.StepOutcome.CANCELLED;
 import static com.chavaillaz.pipeline.StepOutcome.FAILED;
 import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
@@ -17,8 +18,10 @@ import java.time.Duration;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -36,6 +39,7 @@ import reactor.test.StepVerifier;
 import reactor.util.context.Context;
 
 import com.chavaillaz.pipeline.ManualTicker;
+import com.chavaillaz.pipeline.Note;
 import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.PipelineResult;
@@ -227,22 +231,36 @@ class ReactorPipelineTest {
         }
 
         @Test
-        @DisplayName("Fails the step whose condition throws")
+        @DisplayName("Fails the step whose condition throws, and goes on past a rule whose condition rejects")
         void failsCondition() {
-            ReactorPipeline<Integer, Integer> pipeline = ReactorPipeline.<Integer>builder("conditions")
+            ReactorPipeline<Integer, Integer> failing = ReactorPipeline.<Integer>builder("conditions")
                     .options(options)
                     .step("alert", value -> Mono.empty())
                     .when(value -> {
                         throw new IllegalStateException("No threshold");
                     })
                     .build();
+            ReactorPipeline<Integer, Integer> rejecting = ReactorPipeline.<Integer>builder("rejecting")
+                    .options(options)
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .rule("known", value -> Mono.empty())
+                    .when(value -> {
+                        throw new RejectedException("unknown");
+                    })
+                    .check("positive", value -> value > 0, "must be positive")
+                    .build();
 
-            StepVerifier.create(pipeline.run(5)).verifyErrorMessage("No threshold");
-            assertThat(outcomes(writer.single())).containsExactly(tuple("alert", FAILED));
+            StepVerifier.create(failing.run(5)).verifyErrorMessage("No threshold");
+            assertThat(outcomes(writer.reports().getFirst())).containsExactly(tuple("alert", FAILED));
+            StepVerifier.create(rejecting.evaluate(5))
+                    .assertNext(result -> assertThat(outcomes(result.report()))
+                            .containsExactly(tuple("known", REJECTED), tuple("positive", SUCCEEDED)))
+                    .verifyComplete();
         }
 
         @Test
-        @DisplayName("Throws an error the JVM cannot recover from, as Reactor does, once the summary is written")
+        @DisplayName("Throws an error the JVM cannot recover from out of run and evaluate, as Reactor does, once the "
+                + "summary is written")
         void throwsFatalError() {
             ReactorPipeline<String, String> function = ReactorPipeline.<String>builder("function")
                     .options(options)
@@ -269,16 +287,16 @@ class ReactorPipelineTest {
                         throw new StackOverflowError("No chain");
                     });
 
-            assertThatExceptionOfType(StackOverflowError.class).isThrownBy(() -> function.run("value").block());
-            assertThatExceptionOfType(StackOverflowError.class).isThrownBy(() -> subscription.run("value").block());
-            assertThatExceptionOfType(StackOverflowError.class).isThrownBy(() -> condition.run("value").block());
-            assertThatExceptionOfType(StackOverflowError.class).isThrownBy(() -> body.run("value").block());
+            for (ReactorPipeline<String, String> pipeline : List.of(function, subscription, condition, body)) {
+                assertThatExceptionOfType(StackOverflowError.class).isThrownBy(() -> pipeline.run("value").block());
+                assertThatExceptionOfType(StackOverflowError.class)
+                        .isThrownBy(() -> pipeline.evaluate("value").block());
+            }
 
-            assertThat(writer.reports()).extracting(RunReport::outcome)
-                    .containsExactly(Outcome.FAILED, Outcome.FAILED, Outcome.FAILED, Outcome.FAILED);
-            assertThat(outcomes(writer.reports().get(0))).containsExactly(tuple("deep", FAILED));
+            assertThat(writer.reports()).extracting(RunReport::outcome).hasSize(8).containsOnly(Outcome.FAILED);
             assertThat(outcomes(writer.reports().get(1))).containsExactly(tuple("deep", FAILED));
-            assertThat(outcomes(writer.reports().get(2))).containsExactly(tuple("alert", FAILED));
+            assertThat(outcomes(writer.reports().get(3))).containsExactly(tuple("deep", FAILED));
+            assertThat(outcomes(writer.reports().get(5))).containsExactly(tuple("alert", FAILED));
         }
 
         @Test
@@ -513,6 +531,7 @@ class ReactorPipelineTest {
             RunReport report = writer.single();
             assertThat(report.key()).isEqualTo("K-1");
             assertThat(report.attributes()).containsEntry("source", "queue");
+            assertThat(report.notes()).extracting(Note::message).containsExactly("received");
             assertThat(outcomes(report)).containsExactly(tuple("alert", SKIPPED), tuple("lookup", SUCCEEDED));
             assertThat(report.steps().get(1).attributes()).containsEntry("customer", "C-42");
         }
@@ -591,16 +610,38 @@ class ReactorPipelineTest {
         @Test
         @DisplayName("Records the steps a chain runs concurrently")
         void recordsConcurrentSteps() {
+            CyclicBarrier together = new CyclicBarrier(2);
             ReactorPipeline<String, Integer> pipeline = ReactorPipeline.<String>builder("zip")
                     .options(options)
                     .body((input, run) -> Mono.zip(
-                                    Mono.just(1).subscribeOn(Schedulers.parallel()).transform(run.step("left")),
-                                    Mono.just(2).subscribeOn(Schedulers.parallel()).transform(run.step("right")))
-                            .map(pair -> pair.getT1() + pair.getT2()));
+                                    Mono.fromCallable(() -> together.await(10, TimeUnit.SECONDS))
+                                            .subscribeOn(Schedulers.boundedElastic())
+                                            .transform(run.step("left")),
+                                    Mono.fromCallable(() -> together.await(10, TimeUnit.SECONDS))
+                                            .subscribeOn(Schedulers.boundedElastic())
+                                            .transform(run.step("right")))
+                            .map(arrivals -> arrivals.getT1() + arrivals.getT2()));
 
-            StepVerifier.create(pipeline.run("value")).expectNext(3).verifyComplete();
-            assertThat(writer.single().steps()).extracting(StepResult::name)
-                    .containsExactlyInAnyOrder("left", "right");
+            StepVerifier.create(pipeline.run("value")).expectNext(1).verifyComplete();
+            assertThat(outcomes(writer.single()))
+                    .containsExactlyInAnyOrder(tuple("left", SUCCEEDED), tuple("right", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Ends a step when its subscription is cancelled, the run going on")
+        void endsCancelledStep() {
+            ReactorPipeline<String, Integer> pipeline = ReactorPipeline.<String>builder("race")
+                    .options(options)
+                    .body((input, run) -> Mono.firstWithValue(
+                                    Mono.<Integer>never().transform(run.step("slow")),
+                                    Mono.just(1).transform(run.step("fast")))
+                            .doOnNext(value -> ticker.advanceMillis(5)));
+
+            StepVerifier.create(pipeline.run("value")).expectNext(1).verifyComplete();
+            RunReport report = writer.single();
+            assertThat(report.outcome()).isEqualTo(Outcome.SUCCEEDED);
+            assertThat(outcomes(report)).containsExactly(tuple("slow", CANCELLED), tuple("fast", SUCCEEDED));
+            assertThat(step(report, "slow").duration()).isZero();
         }
 
         @Test

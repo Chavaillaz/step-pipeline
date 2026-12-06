@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import com.chavaillaz.pipeline.ManualTicker;
+import com.chavaillaz.pipeline.Note;
 import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.PipelineResult;
@@ -196,16 +197,22 @@ class FuturePipelineTest {
         }
 
         @Test
-        @DisplayName("Cancels the run of a cancelled future, leaving the stage of its step and starting no other")
+        @DisplayName("Cancels the run of a cancelled future, leaving the stage of its step and starting no other, "
+                + "nor testing its condition")
         void cancelsRun() {
             CompletableFuture<String> lookup = new CompletableFuture<>();
             AtomicBoolean persisted = new AtomicBoolean();
+            AtomicBoolean tested = new AtomicBoolean();
             FuturePipeline<String, String> pipeline = FuturePipeline.<String>builder("slow")
                     .options(options)
                     .flatMap("lookup", value -> lookup)
                     .step("persist", value -> {
                         persisted.set(true);
                         return completedFuture(null);
+                    })
+                    .when(value -> {
+                        tested.set(true);
+                        return true;
                     })
                     .build();
 
@@ -214,6 +221,7 @@ class FuturePipelineTest {
             assertThat(lookup).isNotCancelled();
             lookup.complete("found");
             assertThat(persisted).isFalse();
+            assertThat(tested).isFalse();
             RunReport report = writer.single();
             assertThat(report.outcome()).isEqualTo(Outcome.CANCELLED);
             assertThat(outcomes(report)).containsExactly(tuple("lookup", CANCELLED), tuple("persist", NOT_RUN));
@@ -452,6 +460,7 @@ class FuturePipelineTest {
             RunReport report = writer.single();
             assertThat(report.key()).isEqualTo("K-1");
             assertThat(report.attributes()).containsEntry("source", "queue");
+            assertThat(report.notes()).extracting(Note::message).containsExactly("received");
             assertThat(report.steps().get(1).attributes()).containsEntry("customer", "C-42");
             assertThat(outcomes(report)).containsExactly(tuple("alert", SKIPPED), tuple("lookup", SUCCEEDED));
         }

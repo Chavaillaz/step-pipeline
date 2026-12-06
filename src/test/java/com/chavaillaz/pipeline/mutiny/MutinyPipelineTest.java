@@ -1,6 +1,7 @@
 package com.chavaillaz.pipeline.mutiny;
 
 import static com.chavaillaz.pipeline.Reports.outcomes;
+import static com.chavaillaz.pipeline.Reports.step;
 import static com.chavaillaz.pipeline.StepOutcome.CANCELLED;
 import static com.chavaillaz.pipeline.StepOutcome.FAILED;
 import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
@@ -28,6 +29,7 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 
 import com.chavaillaz.pipeline.ManualTicker;
+import com.chavaillaz.pipeline.Note;
 import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.PipelineResult;
@@ -304,6 +306,23 @@ class MutinyPipelineTest {
     class Body {
 
         @Test
+        @DisplayName("Ends a step as cancelled when its subscription is, the run going on")
+        void endsCancelledStep() {
+            MutinyPipeline<String, Integer> pipeline = MutinyPipeline.<String>builder("race")
+                    .options(options)
+                    .body((input, run) -> Uni.combine().any().of(List.of(
+                                    Uni.createFrom().<Integer>nothing().plug(run.step("slow")),
+                                    Uni.createFrom().item(1).plug(run.step("fast"))))
+                            .invoke(value -> ticker.advanceMillis(5)));
+
+            subscribe(pipeline.run("value")).awaitItem().assertItem(1);
+            RunReport report = writer.single();
+            assertThat(report.outcome()).isEqualTo(Outcome.SUCCEEDED);
+            assertThat(outcomes(report)).containsExactly(tuple("slow", CANCELLED), tuple("fast", SUCCEEDED));
+            assertThat(step(report, "slow").duration()).isZero();
+        }
+
+        @Test
         @DisplayName("Leaves the code after a step out of it, even when the step emits at once")
         void leavesStepAfterItem() {
             AtomicReference<String> inside = new AtomicReference<>();
@@ -389,6 +408,7 @@ class MutinyPipelineTest {
             RunReport report = writer.single();
             assertThat(report.key()).isEqualTo("K-1");
             assertThat(report.attributes()).containsEntry("source", "queue");
+            assertThat(report.notes()).extracting(Note::message).containsExactly("received");
             assertThat(outcomes(report)).containsExactly(tuple("alert", SKIPPED), tuple("lookup", SUCCEEDED));
         }
 

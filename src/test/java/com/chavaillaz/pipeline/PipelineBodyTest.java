@@ -16,6 +16,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 
 import com.chavaillaz.pipeline.summary.RecordingWriter;
 
@@ -25,6 +26,13 @@ class PipelineBodyTest {
     final ManualTicker ticker = new ManualTicker();
     final RecordingWriter writer = new RecordingWriter();
     final PipelineOptions options = ticker.options(writer);
+
+    /**
+     * Tells whether the code calling it runs outside of any step, in the context and in MDC.
+     */
+    static boolean outsideSteps() {
+        return StepContext.current().name().isEmpty() && MDC.get("pipeline.step") == null;
+    }
 
     @Test
     @DisplayName("Records the steps the body calls, each giving back what its code returns")
@@ -46,6 +54,34 @@ class PipelineBodyTest {
         assertThat(saved).containsExactly("42");
         assertThat(outcomes(writer.single())).containsExactly(
                 tuple("parse", SUCCEEDED), tuple("double", SUCCEEDED), tuple("save", SUCCEEDED));
+    }
+
+    @Test
+    @DisplayName("Tells the body that a check holds, and runs the code after each step outside of it")
+    void leavesStepAfterwards() {
+        List<Boolean> outside = new ArrayList<>();
+        List<Boolean> checks = new ArrayList<>();
+        Pipeline<String, Integer> pipeline = Pipeline.<String>builder("after")
+                .options(options)
+                .body((input, run) -> {
+                    int parsed = run.step("parse", () -> Integer.parseInt(input));
+                    outside.add(outsideSteps());
+                    run.step("audit", () -> {
+                    });
+                    outside.add(outsideSteps());
+                    run.rule("known", () -> {
+                    });
+                    outside.add(outsideSteps());
+                    checks.add(run.check("small", () -> parsed < 100, "too big"));
+                    outside.add(outsideSteps());
+                    return parsed;
+                });
+
+        assertThat(pipeline.run("21")).isEqualTo(21);
+        assertThat(checks).containsExactly(true);
+        assertThat(outside).containsExactly(true, true, true, true);
+        assertThat(outcomes(writer.single())).containsExactly(tuple("parse", SUCCEEDED), tuple("audit", SUCCEEDED),
+                tuple("known", SUCCEEDED), tuple("small", SUCCEEDED));
     }
 
     @Test
@@ -101,14 +137,14 @@ class PipelineBodyTest {
                             throw new RejectedException("must be even");
                         }
                     });
-                    reached.add("rules done, positive " + positive);
+                    reached.add("rules done, positive " + positive + ", outside " + outsideSteps());
                     run.step("persist", () -> reached.add("persisted"));
                     return input;
                 });
 
         PipelineResult<Integer> result = pipeline.evaluate(-3);
 
-        assertThat(reached).containsExactly("rules done, positive false");
+        assertThat(reached).containsExactly("rules done, positive false, outside true");
         assertThat(outcomes(result.report())).containsExactly(
                 tuple("positive", REJECTED), tuple("even", REJECTED), tuple("persist", NOT_RUN));
         assertThat(result.report().reason()).isEqualTo("must be positive; must be even");
@@ -150,6 +186,7 @@ class PipelineBodyTest {
     @Test
     @DisplayName("Succeeds when the body handles a step that failed, which stays reported as failed")
     void handlesFailure() {
+        List<Boolean> outside = new ArrayList<>();
         Pipeline<String, String> pipeline = Pipeline.<String>builder("handled")
                 .options(options)
                 .body((input, run) -> {
@@ -158,6 +195,7 @@ class PipelineBodyTest {
                             throw new IllegalStateException("Cache down");
                         });
                     } catch (IllegalStateException ignored) {
+                        outside.add(outsideSteps());
                         run.note("cache skipped");
                     }
                     return input;
@@ -165,10 +203,38 @@ class PipelineBodyTest {
 
         PipelineResult<String> result = pipeline.evaluate("value");
 
+        assertThat(outside).containsExactly(true);
+
         assertThat(result.outcome()).isEqualTo(Outcome.SUCCEEDED);
         assertThat(result.orElseThrow()).isEqualTo("value");
         assertThat(result.report().steps()).extracting(StepResult::outcome).containsExactly(FAILED);
         assertThat(result.report().notes()).extracting(Note::message).containsExactly("cache skipped");
+    }
+
+    @Test
+    @DisplayName("Fails at the step the run failed with, rather than at one whose failure the body handled before")
+    void failsAtLastFailure() {
+        Pipeline<String, String> pipeline = Pipeline.<String>builder("fallback")
+                .options(options)
+                .body((input, run) -> {
+                    try {
+                        run.step("cache", () -> {
+                            throw new IllegalStateException("Cache down");
+                        });
+                    } catch (IllegalStateException ignored) {
+                        run.note("cache skipped");
+                    }
+                    return run.step("database", () -> {
+                        throw new IllegalArgumentException("Database down");
+                    });
+                });
+
+        PipelineResult<String> result = pipeline.evaluate("value");
+
+        assertThat(result).isInstanceOfSatisfying(PipelineResult.Failed.class,
+                failed -> assertThat(failed.step()).isEqualTo("database"));
+        assertThat(outcomes(result.report())).containsExactly(tuple("cache", FAILED), tuple("database", FAILED));
+        assertThat(result.report().decidingPaths()).containsExactly("database");
     }
 
     @Test
@@ -303,16 +369,25 @@ class PipelineBodyTest {
     @Test
     @DisplayName("Goes on after a check whose condition throws a rejection when the pipeline continues")
     void continuesAfterRejectingCondition() {
-        Pipeline<Integer, Boolean> pipeline = Pipeline.<Integer>builder("rejecting-condition")
+        List<String> reached = new ArrayList<>();
+        Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("rejecting-condition")
                 .options(options)
                 .onRejection(RejectionPolicy.CONTINUE)
-                .body((input, run) -> run.check("lookup", () -> {
-                    throw new RejectedException("unknown customer");
-                }, "never"));
+                .body((input, run) -> {
+                    boolean known = run.check("lookup", () -> {
+                        throw new RejectedException("unknown customer");
+                    }, "never");
+                    reached.add("checked, known " + known + ", outside " + outsideSteps());
+                    run.rule("limit", () -> {
+                    });
+                    return input;
+                });
 
-        PipelineResult<Boolean> result = pipeline.evaluate(1);
+        PipelineResult<Integer> result = pipeline.evaluate(1);
 
         assertThat(result).isInstanceOf(PipelineResult.Rejected.class);
+        assertThat(reached).containsExactly("checked, known false, outside true");
+        assertThat(outcomes(result.report())).containsExactly(tuple("lookup", REJECTED), tuple("limit", SUCCEEDED));
         assertThat(result.report().reason()).isEqualTo("unknown customer");
     }
 

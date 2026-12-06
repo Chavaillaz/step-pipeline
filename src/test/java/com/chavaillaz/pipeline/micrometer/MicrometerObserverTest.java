@@ -44,17 +44,24 @@ class MicrometerObserverTest {
                 .build();
     }
 
-    static @Nullable String value(Observation.Context context, String key) {
+    /**
+     * Gives the value of a tag, which metrics carry, its values being few.
+     */
+    static @Nullable String tag(Observation.Context context, String key) {
         KeyValue low = context.getLowCardinalityKeyValue(key);
-        if (low != null) {
-            return low.getValue();
-        }
+        return low != null ? low.getValue() : null;
+    }
+
+    /**
+     * Gives a value of high cardinality, which only traces carry.
+     */
+    static @Nullable String detail(Observation.Context context, String key) {
         KeyValue high = context.getHighCardinalityKeyValue(key);
         return high != null ? high.getValue() : null;
     }
 
     @Test
-    @DisplayName("Gives the run an observation, and each step one child of it, named after them")
+    @DisplayName("Gives the run an observation, and each step one child of it, tagged by name, step and outcome only")
     void givesObservations() {
         Pipeline.<String>builder("intake")
                 .options(options(MicrometerObserver.of(registry)))
@@ -72,13 +79,15 @@ class MicrometerObserverTest {
         assertThat(run.getName()).isEqualTo(MicrometerObserver.RUN_OBSERVATION);
         assertThat(parse.getParentObservation()).isNotNull();
         assertThat(parse.getParentObservation().getContextView()).isSameAs(run);
-        assertThat(value(run, "pipeline.name")).isEqualTo("intake");
-        assertThat(value(run, "pipeline.key")).isEqualTo("K-42");
-        assertThat(value(run, "pipeline.outcome")).isEqualTo("succeeded");
-        assertThat(value(parse, "pipeline.step")).isEqualTo("parse");
-        assertThat(value(parse, "pipeline.outcome")).isEqualTo("succeeded");
-        assertThat(value(parse, "length")).isEqualTo("2");
-        assertThat(value(parse, "missing")).isNull();
+        assertThat(tag(run, "pipeline.name")).isEqualTo("intake");
+        assertThat(detail(run, "pipeline.key")).isEqualTo("K-42");
+        assertThat(tag(run, "pipeline.key")).isNull();
+        assertThat(tag(run, "pipeline.outcome")).isEqualTo("succeeded");
+        assertThat(tag(parse, "pipeline.step")).isEqualTo("parse");
+        assertThat(tag(parse, "pipeline.outcome")).isEqualTo("succeeded");
+        assertThat(detail(parse, "length")).isEqualTo("2");
+        assertThat(tag(parse, "length")).isNull();
+        assertThat(detail(parse, "missing")).isNull();
     }
 
     @Test
@@ -94,13 +103,15 @@ class MicrometerObserverTest {
                 .build();
 
         pipeline.evaluate(-1);
+        List<String> rejectedRun = List.copyOf(recorder.events);
         pipeline.evaluate(1);
 
+        assertThat(rejectedRun).containsExactly("positive:rejected");
         assertThat(recorder.events).containsExactly("positive:rejected");
         assertThat(recorder.stopped("persist").getError()).isSameAs(thrown);
         assertThat(recorder.stopped.stream()
                 .filter(context -> "outcomes".equals(context.getContextualName()))
-                .map(context -> value(context, "pipeline.outcome")))
+                .map(context -> tag(context, "pipeline.outcome")))
                 .containsExactly("rejected", "failed");
         assertThat(recorder.stopped.stream()
                 .filter(context -> "outcomes".equals(context.getContextualName()))
@@ -157,9 +168,25 @@ class MicrometerObserverTest {
     }
 
     @Test
+    @DisplayName("Gives the observation of a run the attributes of the run, as values of high cardinality")
+    void putsRunAttributes() {
+        Pipeline.<String>builder("intake")
+                .options(options(MicrometerObserver.of(registry)))
+                .body((input, run) -> {
+                    run.attribute("source", "queue");
+                    return input;
+                })
+                .run("42");
+
+        assertThat(detail(recorder.stopped("intake"), "source")).isEqualTo("queue");
+    }
+
+    @Test
     @DisplayName("Makes the observation of a step current for the callbacks of its publisher through Reactor")
     void propagatesThroughReactor() {
-        ObservationThreadLocalAccessor.getInstance().setObservationRegistry(registry);
+        ObservationThreadLocalAccessor accessor = ObservationThreadLocalAccessor.getInstance();
+        ObservationRegistry global = accessor.getObservationRegistry();
+        accessor.setObservationRegistry(registry);
         Hooks.enableAutomaticContextPropagation();
         try {
             AtomicReference<Observation> current = new AtomicReference<>();
@@ -177,6 +204,7 @@ class MicrometerObserverTest {
             assertThat(MicrometerObserver.CONTEXT_KEY).isEqualTo(ObservationThreadLocalAccessor.KEY);
         } finally {
             Hooks.disableAutomaticContextPropagation();
+            accessor.setObservationRegistry(global);
         }
     }
 
