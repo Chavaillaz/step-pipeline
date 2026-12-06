@@ -6,6 +6,7 @@ import static com.chavaillaz.pipeline.StepOutcome.REJECTED;
 import static com.chavaillaz.pipeline.StepOutcome.SKIPPED;
 import static com.chavaillaz.pipeline.StepOutcome.SUCCEEDED;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
@@ -113,6 +114,19 @@ class PipelineNestedTest {
                     tuple("parse", SUCCEEDED), tuple("validate", SKIPPED), tuple("persist", SUCCEEDED));
             assertThat(outcomes(reports.get(2))).containsExactly(
                     tuple("parse", SUCCEEDED), tuple("validate", REJECTED), tuple("persist", NOT_RUN));
+        }
+
+        @Test
+        @DisplayName("Refuses a condition on a nested run producing the value, naming the step that keeps it")
+        void refusesCondition() {
+            Pipeline.Builder<Integer, Integer> builder = Pipeline.<Integer>builder("order-intake")
+                    .pipeline("validate", validation);
+
+            assertThatIllegalStateException()
+                    .isThrownBy(() -> builder.when(amount -> amount > 100))
+                    .withMessage("The step validate produces the value of the next steps, so it cannot be skipped: "
+                            + "only a step keeping the value can be conditioned, such as one declared through "
+                            + "step(...), which runs a nested pipeline as well");
         }
 
         @Test

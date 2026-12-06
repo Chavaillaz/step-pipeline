@@ -145,7 +145,8 @@ public record Definition<I extends @Nullable Object, S extends DeclaredStep<S>>(
             S step = all.get(i);
             if (step.kind() == StepKind.TRANSFORM) {
                 throw new IllegalStateException("The step " + step.name() + " produces the value of the next steps, "
-                        + "so it cannot be skipped: only a step keeping the value can be conditioned");
+                        + "so it cannot be skipped: only a step keeping the value can be conditioned, such as one "
+                        + "declared through step(...), which runs a nested pipeline as well");
             }
             all.set(i, step.when(condition));
         }
