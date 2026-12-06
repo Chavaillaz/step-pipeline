@@ -76,12 +76,12 @@ public final class SummaryText {
      * @return The description
      */
     public static String headline(RunReport report) {
-        StringBuilder text = new StringBuilder(report.pipeline());
+        StringBuilder text = new StringBuilder(oneLine(report.pipeline()));
         String key = report.key();
         if (key != null) {
             text.append(" [").append(oneLine(key)).append(']');
         }
-        String steps = String.join(", ", report.decidingPaths());
+        String steps = report.decidingPaths().stream().map(SummaryText::oneLine).collect(joining(", "));
         text.append(' ').append(switch (report.outcome()) {
             case SUCCEEDED -> "succeeded";
             case REJECTED -> steps.isEmpty() ? "rejected" : "rejected by " + steps;
@@ -117,7 +117,7 @@ public final class SummaryText {
             } else {
                 RunReport nested = step.nested();
                 List<Item> within = nested != null ? items(nested.steps(), notes, options) : List.of();
-                items.add(new Item(symbol, step.name(), durationOf(step.outcome(), step.duration()),
+                items.add(new Item(symbol, oneLine(step.name()), durationOf(step.outcome(), step.duration()),
                         details(step, notes, options), within));
             }
             index = end;
@@ -157,7 +157,7 @@ public final class SummaryText {
     private static @Nullable String details(@Nullable String reason, Map<String, @Nullable Object> attributes,
                                             List<Note> notes, boolean showNotes, PipelineOptions options) {
         String values = attributes.isEmpty() ? null : attributes.entrySet().stream()
-                .map(entry -> entry.getKey() + "=" + shown(text(entry.getValue()), options))
+                .map(entry -> oneLine(entry.getKey()) + "=" + shown(text(entry.getValue()), options))
                 .collect(joining(", "));
         String remarks = !showNotes || notes.isEmpty() ? null : notes.stream()
                 .map(note -> shown(text(note), options))
@@ -201,10 +201,10 @@ public final class SummaryText {
     }
 
     /**
-     * Writes a value on one line, its line breaks and other control characters escaped, so that a value spanning
+     * Writes a value or a name on one line, its line breaks and other control characters escaped, so that one spanning
      * lines, such as the message of some exceptions, neither breaks the layout of the summary nor forges a line.
      *
-     * @param value The value
+     * @param value The value or the name
      * @return The value, {@code \n} standing for a line feed
      */
     static String oneLine(String value) {

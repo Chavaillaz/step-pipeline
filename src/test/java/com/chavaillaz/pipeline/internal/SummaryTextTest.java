@@ -206,6 +206,20 @@ class SummaryTextTest {
     }
 
     @Test
+    @DisplayName("Writes a name spanning lines on one line, such as the one of a step named after the input")
+    void escapesNames() {
+        StepResult item = new StepResult("item\nINFO forged", StepOutcome.REJECTED, Duration.ofMillis(1),
+                "unknown item", null, Map.of("sku\r", "A-1"), List.of(), null);
+        RunReport report = new RunReport("stock\tcheck", null, Outcome.REJECTED, Duration.ofMillis(1),
+                List.of(item), Map.of(), List.of(), "unknown item", null);
+
+        assertThat(SummaryText.render(report, PipelineOptions.builder().format(SummaryFormat.LIST).build()))
+                .isEqualTo("""
+                        stock\\tcheck rejected by item\\nINFO forged in 1.0 ms
+                          ✘ item\\nINFO forged 1.0 ms (unknown item; sku\\r=A-1)""");
+    }
+
+    @Test
     @DisplayName("Keeps a character whole when cutting a value short")
     void keepsCharacters() {
         PipelineOptions options = PipelineOptions.builder().maxValueLength(2).build();
