@@ -646,7 +646,8 @@ the tests covering each change, one of which should fail. The build fails once t
 changes, 96% of them being caught today. The report, in `target/pit-reports`, lists the changes no test caught, either
 worth a test or making no difference a test could see. A run takes about five minutes, three with `-Dpit.threads=4`,
 which tries four changes at once rather than two, and `-DtargetClasses=com.chavaillaz.pipeline.internal.Durations`
-limits it to one class.
+limits it to one class. A [workflow](.github/workflows/mutation-testing.yml) runs it every Monday, and on demand,
+keeping the report of each run.
 
 ### Releasing
 
