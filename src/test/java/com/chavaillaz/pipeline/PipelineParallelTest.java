@@ -1,5 +1,6 @@
 package com.chavaillaz.pipeline;
 
+import static com.chavaillaz.pipeline.Reports.outcomes;
 import static com.chavaillaz.pipeline.StepOutcome.CANCELLED;
 import static com.chavaillaz.pipeline.StepOutcome.FAILED;
 import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
@@ -51,12 +52,6 @@ class PipelineParallelTest {
     final RecordingWriter writer = new RecordingWriter();
     final PipelineOptions options = ticker.options(writer);
     final ExecutorService executor = Executors.newFixedThreadPool(4, Thread.ofPlatform().name("worker-", 1).factory());
-
-    static List<Object> outcomes(RunReport report) {
-        return report.steps().stream()
-                .map(step -> (Object) tuple(step.name(), step.outcome()))
-                .toList();
-    }
 
     static void await(CountDownLatch latch) throws TimeoutException, InterruptedException {
         if (!latch.await(TIMEOUT, SECONDS)) {

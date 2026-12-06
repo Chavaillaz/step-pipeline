@@ -1,5 +1,7 @@
 package com.chavaillaz.pipeline.reactor;
 
+import static com.chavaillaz.pipeline.Reports.outcomes;
+import static com.chavaillaz.pipeline.Reports.step;
 import static com.chavaillaz.pipeline.StepOutcome.CANCELLED;
 import static com.chavaillaz.pipeline.StepOutcome.FAILED;
 import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
@@ -27,7 +29,6 @@ import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.RejectedException;
 import com.chavaillaz.pipeline.RunReport;
-import com.chavaillaz.pipeline.StepResult;
 import com.chavaillaz.pipeline.summary.RecordingWriter;
 
 @DisplayName("Reactor pipeline nesting another")
@@ -43,20 +44,6 @@ class ReactorPipelineNestedTest {
             .check("amount", amount -> amount > 0, "amount must be positive")
             .map("scale", amount -> amount * 10)
             .build();
-
-    static List<Object> outcomes(@Nullable RunReport report) {
-        assertThat(report).isNotNull();
-        return report.steps().stream()
-                .map(step -> (Object) tuple(step.name(), step.outcome()))
-                .toList();
-    }
-
-    static StepResult step(RunReport report, String name) {
-        return report.steps().stream()
-                .filter(step -> step.name().equals(name))
-                .findFirst()
-                .orElseThrow();
-    }
 
     ReactorPipeline<String, Integer> intake(ReactorPipeline<Integer, Integer> nested) {
         return ReactorPipeline.<String>builder("order-intake")

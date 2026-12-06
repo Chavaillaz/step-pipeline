@@ -1,5 +1,7 @@
 package com.chavaillaz.pipeline;
 
+import static com.chavaillaz.pipeline.Reports.outcomes;
+import static com.chavaillaz.pipeline.Reports.step;
 import static com.chavaillaz.pipeline.StepOutcome.FAILED;
 import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
 import static com.chavaillaz.pipeline.StepOutcome.REJECTED;
@@ -39,20 +41,6 @@ class PipelineNestedTest {
             .check("amount", amount -> amount > 0, "amount must be positive")
             .map("scale", amount -> amount * 10)
             .build();
-
-    static List<Object> outcomes(@Nullable RunReport report) {
-        assertThat(report).isNotNull();
-        return report.steps().stream()
-                .map(step -> (Object) tuple(step.name(), step.outcome()))
-                .toList();
-    }
-
-    static StepResult step(RunReport report, String name) {
-        return report.steps().stream()
-                .filter(step -> step.name().equals(name))
-                .findFirst()
-                .orElseThrow();
-    }
 
     Pipeline<Integer, Integer> reading(IOException error) {
         return Pipeline.<Integer>builder("reading")

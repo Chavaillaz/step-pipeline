@@ -1,5 +1,6 @@
 package com.chavaillaz.pipeline;
 
+import static com.chavaillaz.pipeline.Reports.outcomes;
 import static com.chavaillaz.pipeline.StepOutcome.FAILED;
 import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
 import static com.chavaillaz.pipeline.StepOutcome.REJECTED;
@@ -43,7 +44,7 @@ class PipelineBodyTest {
 
         assertThat(pipeline.run("21")).isEqualTo(42);
         assertThat(saved).containsExactly("42");
-        assertThat(PipelineTest.outcomes(writer.single())).containsExactly(
+        assertThat(outcomes(writer.single())).containsExactly(
                 tuple("parse", SUCCEEDED), tuple("double", SUCCEEDED), tuple("save", SUCCEEDED));
     }
 
@@ -108,7 +109,7 @@ class PipelineBodyTest {
         PipelineResult<Integer> result = pipeline.evaluate(-3);
 
         assertThat(reached).containsExactly("rules done, positive false");
-        assertThat(PipelineTest.outcomes(result.report())).containsExactly(
+        assertThat(outcomes(result.report())).containsExactly(
                 tuple("positive", REJECTED), tuple("even", REJECTED), tuple("persist", NOT_RUN));
         assertThat(result.report().reason()).isEqualTo("must be positive; must be even");
     }
@@ -143,7 +144,7 @@ class PipelineBodyTest {
         assertThat(result).isInstanceOfSatisfying(PipelineResult.Failed.class,
                 failed -> assertThat(failed.step()).isNull());
         assertThat(result.report().reason()).isEqualTo("IllegalStateException: Between steps");
-        assertThat(PipelineTest.outcomes(result.report())).containsExactly(tuple("first", SUCCEEDED));
+        assertThat(outcomes(result.report())).containsExactly(tuple("first", SUCCEEDED));
     }
 
     @Test
@@ -258,7 +259,7 @@ class PipelineBodyTest {
         assertThat(report.attributes()).containsEntry("source", "queue");
         assertThat(report.steps().getFirst().attributes()).containsEntry("customer", "C-42");
         assertThat(report.steps().getFirst().notes()).extracting(Note::message).containsExactly("from cache");
-        assertThat(PipelineTest.outcomes(report)).containsExactly(tuple("lookup", SUCCEEDED), tuple("alert", SKIPPED));
+        assertThat(outcomes(report)).containsExactly(tuple("lookup", SUCCEEDED), tuple("alert", SKIPPED));
     }
 
     @Test

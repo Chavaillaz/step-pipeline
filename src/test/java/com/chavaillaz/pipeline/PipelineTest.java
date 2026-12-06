@@ -1,5 +1,6 @@
 package com.chavaillaz.pipeline;
 
+import static com.chavaillaz.pipeline.Reports.outcomes;
 import static com.chavaillaz.pipeline.StepOutcome.FAILED;
 import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
 import static com.chavaillaz.pipeline.StepOutcome.REJECTED;
@@ -30,12 +31,6 @@ class PipelineTest {
     final ManualTicker ticker = new ManualTicker();
     final RecordingWriter writer = new RecordingWriter();
     final PipelineOptions options = ticker.options(writer);
-
-    static List<Object> outcomes(RunReport report) {
-        return report.steps().stream()
-                .map(step -> (Object) tuple(step.name(), step.outcome()))
-                .toList();
-    }
 
     @Nested
     @DisplayName("Running")

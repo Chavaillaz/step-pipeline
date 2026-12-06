@@ -1,5 +1,6 @@
 package com.chavaillaz.pipeline.future;
 
+import static com.chavaillaz.pipeline.Reports.outcomes;
 import static com.chavaillaz.pipeline.StepOutcome.CANCELLED;
 import static com.chavaillaz.pipeline.StepOutcome.FAILED;
 import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
@@ -56,12 +57,6 @@ class FuturePipelineTest {
             .flatMap("double", value -> completedFuture(value * 2))
             .step("persist", value -> completedFuture(null))
             .build();
-
-    static List<Object> outcomes(RunReport report) {
-        return report.steps().stream()
-                .map(step -> (Object) tuple(step.name(), step.outcome()))
-                .toList();
-    }
 
     /**
      * Waits for a future to fail, and gives the exception it failed with.

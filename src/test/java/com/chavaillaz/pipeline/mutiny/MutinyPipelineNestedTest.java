@@ -1,5 +1,7 @@
 package com.chavaillaz.pipeline.mutiny;
 
+import static com.chavaillaz.pipeline.Reports.outcomes;
+import static com.chavaillaz.pipeline.Reports.step;
 import static com.chavaillaz.pipeline.StepOutcome.CANCELLED;
 import static com.chavaillaz.pipeline.StepOutcome.FAILED;
 import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
@@ -13,7 +15,6 @@ import java.util.List;
 
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.helpers.test.UniAssertSubscriber;
-import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -23,7 +24,6 @@ import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.RejectedException;
 import com.chavaillaz.pipeline.RunReport;
-import com.chavaillaz.pipeline.StepResult;
 import com.chavaillaz.pipeline.summary.RecordingWriter;
 
 @DisplayName("Mutiny pipeline nesting another")
@@ -39,20 +39,6 @@ class MutinyPipelineNestedTest {
             .check("amount", amount -> amount > 0, "amount must be positive")
             .map("scale", amount -> amount * 10)
             .build();
-
-    static List<Object> outcomes(@Nullable RunReport report) {
-        assertThat(report).isNotNull();
-        return report.steps().stream()
-                .map(step -> (Object) tuple(step.name(), step.outcome()))
-                .toList();
-    }
-
-    static StepResult step(RunReport report, String name) {
-        return report.steps().stream()
-                .filter(step -> step.name().equals(name))
-                .findFirst()
-                .orElseThrow();
-    }
 
     static <T> UniAssertSubscriber<T> subscribe(Uni<T> uni) {
         return uni.subscribe().withSubscriber(UniAssertSubscriber.create());
