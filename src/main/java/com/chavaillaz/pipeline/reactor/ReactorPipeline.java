@@ -6,6 +6,7 @@ import static java.util.Objects.requireNonNull;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -155,11 +156,13 @@ public final class ReactorPipeline<I, O> {
     }
 
     private Mono<Object> execute(I input, RunJournal journal) {
-        Mono<Object> chain = Mono.just(input);
-        for (ReactorStep step : steps) {
-            chain = chain.flatMap(value -> execute(step, value, journal));
-        }
-        return chain;
+        // One operator runs the steps in turn: an operator per step would nest their signals in the stack, as deep as
+        // the steps are many when they complete at once. Counting them without prefetch holds none of them, which a
+        // failure would give to the discard hook of the subscriber
+        AtomicReference<Object> value = new AtomicReference<>(input);
+        return Flux.range(0, steps.size())
+                .concatMap(index -> execute(steps.get(index), value.get(), journal).doOnNext(value::set), 0)
+                .then(Mono.fromSupplier(value::get));
     }
 
     private static Mono<Object> execute(ReactorStep step, Object value, RunJournal journal) {

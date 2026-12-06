@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 
 import io.smallrye.mutiny.Context;
 import io.smallrye.mutiny.Multi;
@@ -180,6 +181,37 @@ class MutinyPipelineTest {
                     tuple("divisible by 2", REJECTED), tuple("divisible by 3", SUCCEEDED),
                     tuple("contextual", SUCCEEDED), tuple("persist", NOT_RUN));
             assertThat(result.report().reason()).isEqualTo("-3 is not positive; not 2");
+        }
+
+        @Test
+        @DisplayName("Runs thousands of steps completing at once without running out of stack")
+        void runsManySteps() {
+            MutinyPipeline<Integer, Integer> pipeline = MutinyPipeline.<Integer>builder("catalog")
+                    .options(options)
+                    .rules(IntStream.range(0, 10_000).boxed().toList(), rule -> "rule " + rule,
+                            (rule, value) -> Uni.createFrom().voidItem())
+                    .map("double", value -> value * 2)
+                    .build();
+
+            assertThat(pipeline.run(21).await().indefinitely()).isEqualTo(42);
+            assertThat(writer.single().steps()).hasSize(10_001);
+        }
+
+        @Test
+        @DisplayName("Gives the next steps the null item a step produced")
+        void passesNull() {
+            AtomicReference<String> given = new AtomicReference<>("none");
+            MutinyPipeline<String, String> pipeline = MutinyPipeline.<String>builder("lookup")
+                    .options(options)
+                    .flatMap("find", value -> Uni.createFrom().<String>nullItem())
+                    .step("persist", value -> {
+                        given.set(value);
+                        return Uni.createFrom().voidItem();
+                    })
+                    .build();
+
+            assertThat(pipeline.run("c-42").await().indefinitely()).isNull();
+            assertThat(given).hasNullValue();
         }
 
         @Test

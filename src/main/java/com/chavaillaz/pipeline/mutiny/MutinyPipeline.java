@@ -5,9 +5,11 @@ import static java.util.Objects.requireNonNull;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -150,11 +152,14 @@ public final class MutinyPipeline<I extends @Nullable Object, O extends @Nullabl
     }
 
     private Uni<@Nullable Object> execute(@Nullable Object input, RunJournal journal) {
-        Uni<@Nullable Object> chain = Uni.createFrom().item(input);
-        for (MutinyStep step : steps) {
-            chain = chain.onItem().transformToUni(value -> execute(step, value, journal));
-        }
-        return chain;
+        // One operator runs the steps in turn: an operator per step would nest their events in the stack, as deep as
+        // the steps are many when they complete at once. A step may give the next ones null, which a Multi cannot carry
+        AtomicReference<@Nullable Object> value = new AtomicReference<>(input);
+        return Multi.createFrom().iterable(steps)
+                .onItem().transformToUniAndConcatenate(step -> execute(step, value.get(), journal)
+                        .onItem().invoke(value::set))
+                .onItem().ignoreAsUni()
+                .onItem().transform(ignored -> value.get());
     }
 
     private static Uni<@Nullable Object> execute(MutinyStep step, @Nullable Object value, RunJournal journal) {

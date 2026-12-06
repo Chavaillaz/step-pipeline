@@ -22,6 +22,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -329,6 +330,36 @@ class ReactorPipelineTest {
             assertThat(outcomes(result.report())).containsExactly(tuple("positive", REJECTED),
                     tuple("divisible by 2", REJECTED), tuple("divisible by 3", SUCCEEDED),
                     tuple("persist", NOT_RUN));
+        }
+
+        @Test
+        @DisplayName("Runs thousands of steps completing at once without running out of stack")
+        void runsManySteps() {
+            ReactorPipeline<Integer, Integer> pipeline = ReactorPipeline.<Integer>builder("catalog")
+                    .options(options)
+                    .rules(IntStream.range(0, 10_000).boxed().toList(), rule -> "rule " + rule,
+                            (rule, value) -> Mono.empty())
+                    .map("double", value -> value * 2)
+                    .build();
+
+            StepVerifier.create(pipeline.run(21)).expectNext(42).verifyComplete();
+            assertThat(writer.single().steps()).hasSize(10_001);
+        }
+
+        @Test
+        @DisplayName("Gives the discard hook of the subscriber none of the steps left after a failure")
+        void discardsNoStep() {
+            ReactorPipeline<Integer, Integer> pipeline = ReactorPipeline.<Integer>builder("catalog")
+                    .options(options)
+                    .flatMap("load", value -> Mono.<Integer>error(new IllegalStateException("Unavailable")))
+                    .rules(IntStream.range(0, 40).boxed().toList(), rule -> "rule " + rule,
+                            (rule, value) -> Mono.empty())
+                    .build();
+            AtomicInteger discarded = new AtomicInteger();
+
+            StepVerifier.create(pipeline.run(1).doOnDiscard(Object.class, item -> discarded.incrementAndGet()))
+                    .verifyError(IllegalStateException.class);
+            assertThat(discarded).hasValue(0);
         }
 
         @Test
