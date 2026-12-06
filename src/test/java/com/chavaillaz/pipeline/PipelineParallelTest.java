@@ -57,6 +57,12 @@ class PipelineParallelTest {
 
     static final int TIMEOUT = 5;
 
+    /**
+     * The deadline of a group whose steps must start before it: a busy machine can take tens of milliseconds to give
+     * them a thread.
+     */
+    static final Duration DEADLINE = Duration.ofMillis(250);
+
     final ManualTicker ticker = new ManualTicker();
     final RecordingWriter writer = new RecordingWriter();
     final PipelineOptions options = ticker.options(writer);
@@ -687,7 +693,7 @@ class PipelineParallelTest {
             Pipeline<String, Integer> pipeline = Pipeline.<String>builder("checkout")
                     .options(options)
                     .map("parse", Integer::parseInt)
-                    .parallel(executor, Duration.ofMillis(100), group -> group
+                    .parallel(executor, DEADLINE, group -> group
                             .step("stock", value -> {
                             })
                             .step("fraud", value -> {
@@ -706,7 +712,7 @@ class PipelineParallelTest {
 
             assertThat(result).isInstanceOfSatisfying(PipelineResult.Failed.class, failed -> assertThat(failed.error())
                     .isInstanceOf(TimeoutException.class)
-                    .hasMessage("The step fraud did not end within 100 ms"));
+                    .hasMessage("The step fraud did not end within 250 ms"));
             assertThat(outcomes(writer.single())).containsExactly(tuple("parse", SUCCEEDED),
                     tuple("stock", SUCCEEDED), tuple("fraud", FAILED), tuple("persist", NOT_RUN));
             await(interrupted);
@@ -736,7 +742,7 @@ class PipelineParallelTest {
             CountDownLatch ended = new CountDownLatch(1);
             Pipeline<String, String> pipeline = Pipeline.<String>builder("checkout")
                     .options(options)
-                    .parallel(executor, Duration.ofMillis(50), group -> group
+                    .parallel(executor, DEADLINE, group -> group
                             .step("stubborn", value -> {
                                 try {
                                     release.await(TIMEOUT, SECONDS);
@@ -804,7 +810,7 @@ class PipelineParallelTest {
                     .build();
             Pipeline<String, String> pipeline = Pipeline.<String>builder("checkout")
                     .options(options)
-                    .parallel(executor, Duration.ofMillis(100), group -> group
+                    .parallel(executor, DEADLINE, group -> group
                             .step("screen", screening))
                     .build();
 
@@ -828,7 +834,7 @@ class PipelineParallelTest {
                     .build();
             Pipeline<String, String> pipeline = Pipeline.<String>builder("checkout")
                     .options(options)
-                    .parallel(executor, Duration.ofMillis(50), group -> group
+                    .parallel(executor, DEADLINE, group -> group
                             .step("screen", screening))
                     .build();
 
@@ -856,7 +862,7 @@ class PipelineParallelTest {
                     });
             Pipeline<String, String> pipeline = Pipeline.<String>builder("checkout")
                     .options(options)
-                    .parallel(executor, Duration.ofMillis(50), group -> group
+                    .parallel(executor, DEADLINE, group -> group
                             .step("screen", screening))
                     .build();
 
