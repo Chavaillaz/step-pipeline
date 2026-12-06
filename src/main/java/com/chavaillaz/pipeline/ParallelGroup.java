@@ -135,8 +135,8 @@ final class ParallelGroup {
     }
 
     /**
-     * Runs a step of the group, on a thread of the executor, unless the deadline of the group passed while it waited
-     * for one.
+     * Runs a step of the group, on a thread of the executor, unless it ended while it waited for one, such as
+     * cancelled, or the deadline of the group passed meanwhile.
      *
      * @return The exception the step ended with, {@code null} when it succeeded
      */
@@ -147,6 +147,10 @@ final class ParallelGroup {
             TimeoutException expired = expired(record);
             record.end(expired);
             return expired;
+        }
+        if (record.outcome() != null) {
+            // Cancelled before a thread took it, its future not cancelled yet: the step does not start
+            return new CancellationException("The step " + record.name() + " ended before it started");
         }
         ObservationScope scope = handoff.enter(record);
         try {
@@ -181,14 +185,25 @@ final class ParallelGroup {
                 errors.add(await(step, begin));
             }
         } catch (InterruptedException interrupted) {
-            for (Started running : started) {
-                // Cancelled before it is interrupted: the step the interruption stops then fails nothing
-                running.record().cancel();
-                running.ending().cancel(true);
-            }
+            cancel(started);
             throw interrupted;
         }
         return errors;
+    }
+
+    /**
+     * Cancels the steps started, every one before any is interrupted: a step the interruption stops then fails
+     * nothing, and the thread it frees starts none of those still waiting.
+     *
+     * @param started The steps started
+     */
+    private static void cancel(List<Started> started) {
+        for (Started step : started) {
+            step.record().cancel();
+        }
+        for (Started step : started) {
+            step.ending().cancel(true);
+        }
     }
 
     /**

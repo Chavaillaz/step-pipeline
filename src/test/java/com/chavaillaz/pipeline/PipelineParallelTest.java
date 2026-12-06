@@ -653,6 +653,63 @@ class PipelineParallelTest {
         }
 
         @Test
+        @DisplayName("Starts no step still waiting for a thread once interrupted, even on the thread a step frees")
+        void startsNoWaitingStep() throws Exception {
+            CountDownLatch blocked = new CountDownLatch(2);
+            CountDownLatch taken = new CountDownLatch(1);
+            AtomicReference<Thread> slow = new AtomicReference<>();
+            AtomicReference<Executor> pool = new AtomicReference<>();
+            AtomicBoolean ran = new AtomicBoolean();
+            // Slow to come back from interrupting the thread of lookup: the thread fraud freed takes the next task
+            // meanwhile, stock, then the one queued after it
+            ExecutorService executor = Executors.newFixedThreadPool(2, task -> new Thread(task) {
+
+                @Override
+                public void interrupt() {
+                    super.interrupt();
+                    if (this == slow.get() && Thread.currentThread() != this && taken.getCount() > 0) {
+                        pool.get().execute(taken::countDown);
+                        try {
+                            taken.await(TIMEOUT, SECONDS);
+                        } catch (InterruptedException ignored) {
+                            // Interrupted in turn, the thread interrupting it stops waiting
+                        }
+                    }
+                }
+
+            });
+            pool.set(executor);
+            try {
+                StepConsumer<String> blocking = value -> {
+                    blocked.countDown();
+                    new CountDownLatch(1).await();
+                };
+                Pipeline<String, String> pipeline = Pipeline.<String>builder("interrupted")
+                        .options(options)
+                        .parallel(executor, group -> group
+                                .step("fraud", blocking)
+                                .step("lookup", value -> {
+                                    slow.set(Thread.currentThread());
+                                    blocking.accept(value);
+                                })
+                                .step("stock", value -> ran.set(true)))
+                        .build();
+                Thread runner = Thread.ofPlatform().start(() -> pipeline.evaluate("value"));
+
+                await(blocked);
+                runner.interrupt();
+                assertThat(runner.join(Duration.ofSeconds(TIMEOUT))).isTrue();
+                await(taken);
+
+                assertThat(ran).isFalse();
+                assertThat(outcomes(writer.single())).containsExactly(tuple("fraud", CANCELLED),
+                        tuple("lookup", CANCELLED), tuple("stock", CANCELLED));
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+
+        @Test
         @DisplayName("Fails with the interruption of the thread of a step, kept there rather than given to the run")
         void leavesRunUninterrupted() throws Exception {
             AtomicBoolean keptByStep = new AtomicBoolean();
