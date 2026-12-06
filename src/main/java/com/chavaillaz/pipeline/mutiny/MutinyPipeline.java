@@ -1,5 +1,6 @@
 package com.chavaillaz.pipeline.mutiny;
 
+import static com.chavaillaz.pipeline.internal.RunSettings.requireName;
 import static java.util.Objects.requireNonNull;
 
 import java.util.ArrayList;
@@ -396,7 +397,7 @@ public final class MutinyPipeline<I extends @Nullable Object, O extends @Nullabl
             RuleFunction<@Nullable Object, @Nullable Object, Uni<?>> function = Erased.of(requireNonNull(rule, "rule"));
             List<MutinyStep> added = new ArrayList<>();
             for (R element : rules) {
-                String stepName = RunSettings.requireName(name.apply(element), "step");
+                String stepName = requireName(name.apply(element), "step");
                 added.add(new MutinyStep(stepName, StepKind.RULE, null,
                         (value, record) -> awaited(stepName, function.apply(element, value), value)));
             }
@@ -448,7 +449,7 @@ public final class MutinyPipeline<I extends @Nullable Object, O extends @Nullabl
         }
 
         private <R extends @Nullable Object> Builder<I, R> add(String name, StepKind kind, MutinyAction action) {
-            MutinyStep step = new MutinyStep(RunSettings.requireName(name, "step"), kind, null, action);
+            MutinyStep step = new MutinyStep(requireName(name, "step"), kind, null, action);
             return new Builder<>(definition.withSteps(List.of(step)));
         }
 

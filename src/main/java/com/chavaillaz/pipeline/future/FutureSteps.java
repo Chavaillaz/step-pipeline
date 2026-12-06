@@ -1,6 +1,7 @@
 package com.chavaillaz.pipeline.future;
 
 import static java.util.Objects.requireNonNull;
+import static java.util.concurrent.CompletableFuture.failedFuture;
 
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -41,7 +42,7 @@ final class FutureSteps {
         }
         if (!journal.mayStart(kind)) {
             journal.notRun(name);
-            return CompletableFuture.failedFuture(journal.stop(null));
+            return failedFuture(journal.stop(null));
         }
         StepRecord record = journal.startStep(name, kind);
         CompletionStage<? extends T> stage;
@@ -51,7 +52,7 @@ final class FutureSteps {
         } catch (Throwable error) {
             // A CompletableFuture makes every exception a failure, even one the JVM cannot recover from, and so
             // does the step
-            stage = CompletableFuture.failedFuture(error);
+            stage = failedFuture(error);
         } finally {
             scope.close();
         }
@@ -88,7 +89,7 @@ final class FutureSteps {
      * @return The future, cancelled
      */
     static <T extends @Nullable Object> CompletableFuture<T> cancelled(String name) {
-        return CompletableFuture.failedFuture(new CancellationException("The run ended before the step " + name));
+        return failedFuture(new CancellationException("The run ended before the step " + name));
     }
 
     /**

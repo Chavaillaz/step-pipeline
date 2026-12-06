@@ -1,5 +1,6 @@
 package com.chavaillaz.pipeline.reactor;
 
+import static com.chavaillaz.pipeline.internal.RunSettings.requireName;
 import static java.util.Objects.requireNonNull;
 
 import java.util.ArrayList;
@@ -399,7 +400,7 @@ public final class ReactorPipeline<I, O> {
             RuleFunction<Object, Object, Publisher<?>> function = Erased.of(requireNonNull(rule, "rule"));
             List<ReactorStep> added = new ArrayList<>();
             for (R element : rules) {
-                String stepName = RunSettings.requireName(name.apply(element), "step");
+                String stepName = requireName(name.apply(element), "step");
                 added.add(new ReactorStep(stepName, StepKind.RULE, null,
                         (value, record) -> awaited(stepName, function.apply(element, value), value)));
             }
@@ -451,7 +452,7 @@ public final class ReactorPipeline<I, O> {
         }
 
         private <R> Builder<I, R> add(String name, StepKind kind, ReactorAction action) {
-            ReactorStep step = new ReactorStep(RunSettings.requireName(name, "step"), kind, null, action);
+            ReactorStep step = new ReactorStep(requireName(name, "step"), kind, null, action);
             return new Builder<>(definition.withSteps(List.of(step)));
         }
 

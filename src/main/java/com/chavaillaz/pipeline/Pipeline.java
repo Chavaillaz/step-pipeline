@@ -1,12 +1,13 @@
 package com.chavaillaz.pipeline;
 
+import static com.chavaillaz.pipeline.internal.RunSettings.requireName;
 import static java.util.Objects.requireNonNull;
+import static java.util.concurrent.CompletableFuture.completedFuture;
 
 import java.io.Serial;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Future;
@@ -316,7 +317,7 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
                 } catch (Throwable error) {
                     StepRecord record = journal.startStep(member.name(), member.kind());
                     record.end(error);
-                    return new Started(record, CompletableFuture.completedFuture(error));
+                    return new Started(record, completedFuture(error));
                 }
                 if (!applies) {
                     journal.skip(member.name());
@@ -330,7 +331,7 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
             } catch (Throwable refused) {
                 // Such as an executor shut down: the step fails, the others running still
                 record.end(refused);
-                return new Started(record, CompletableFuture.completedFuture(refused));
+                return new Started(record, completedFuture(refused));
             }
             return new Started(record, task);
         }
@@ -783,7 +784,7 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
     }
 
     private static SyncStep declare(String name, StepKind kind, SyncAction action) {
-        return new SyncStep(RunSettings.requireName(name, "step"), kind, null, action, null);
+        return new SyncStep(requireName(name, "step"), kind, null, action, null);
     }
 
     private static SyncAction nesting(Pipeline<?, ?> pipeline) {

@@ -1,5 +1,6 @@
 package com.chavaillaz.pipeline.internal;
 
+import static com.chavaillaz.pipeline.internal.RunSettings.requireName;
 import static java.util.Objects.requireNonNull;
 
 import java.util.ArrayList;
@@ -53,7 +54,7 @@ public record Definition<I extends @Nullable Object, S extends DeclaredStep<S>>(
      * @throws IllegalArgumentException If the name is blank
      */
     public static <I extends @Nullable Object, S extends DeclaredStep<S>> Definition<I, S> of(String name) {
-        return new Definition<>(RunSettings.requireName(name, "pipeline"), PipelineOptions.defaults(), null,
+        return new Definition<>(requireName(name, "pipeline"), PipelineOptions.defaults(), null,
                 RejectionPolicy.STOP, null, List.<S>of(), -1);
     }
 

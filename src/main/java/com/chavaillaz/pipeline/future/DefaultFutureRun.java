@@ -1,6 +1,9 @@
 package com.chavaillaz.pipeline.future;
 
+import static com.chavaillaz.pipeline.internal.RunSettings.requireName;
 import static java.util.Objects.requireNonNull;
+import static java.util.concurrent.CompletableFuture.completedFuture;
+import static java.util.concurrent.CompletableFuture.failedFuture;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -10,7 +13,6 @@ import org.jspecify.annotations.Nullable;
 import com.chavaillaz.pipeline.StepCondition;
 import com.chavaillaz.pipeline.StepSupplier;
 import com.chavaillaz.pipeline.internal.RunJournal;
-import com.chavaillaz.pipeline.internal.RunSettings;
 import com.chavaillaz.pipeline.internal.StepKind;
 
 /**
@@ -37,7 +39,7 @@ final class DefaultFutureRun implements FutureRun {
     @Override
     public <T extends @Nullable Object> CompletableFuture<T> step(String name,
                                                                   StepSupplier<? extends CompletionStage<T>, ?> step) {
-        RunSettings.requireName(name, "step");
+        requireName(name, "step");
         requireNonNull(step, "step");
         return FutureSteps.record(journal, name, StepKind.ACTION, record -> step.get());
     }
@@ -45,24 +47,22 @@ final class DefaultFutureRun implements FutureRun {
     @Override
     public <T extends @Nullable Object> CompletableFuture<T> rule(String name,
                                                                   StepSupplier<? extends CompletionStage<T>, ?> rule) {
-        RunSettings.requireName(name, "rule");
+        requireName(name, "rule");
         requireNonNull(rule, "rule");
         return FutureSteps.record(journal, name, StepKind.RULE, record -> rule.get());
     }
 
     @Override
     public CompletableFuture<Boolean> check(String name, StepCondition<?> condition, String reason) {
-        RunSettings.requireName(name, "check");
+        requireName(name, "check");
         requireNonNull(condition, "condition");
         requireNonNull(reason, "reason");
         CompletableFuture<@Nullable Boolean> checked = FutureSteps.record(journal, name, StepKind.RULE, record -> {
             if (condition.test()) {
-                return CompletableFuture.completedFuture(Boolean.TRUE);
+                return completedFuture(Boolean.TRUE);
             }
             record.reject(reason);
-            return record.continuesRun()
-                    ? CompletableFuture.completedFuture(Boolean.FALSE)
-                    : CompletableFuture.failedFuture(journal.stop(reason));
+            return record.continuesRun() ? completedFuture(Boolean.FALSE) : failedFuture(journal.stop(reason));
         });
         return checked.thenApply(Boolean.TRUE::equals);
     }
@@ -70,14 +70,14 @@ final class DefaultFutureRun implements FutureRun {
     @Override
     public <T extends @Nullable Object, R extends @Nullable Object> CompletableFuture<R> pipeline(
             String name, FuturePipeline<T, R> pipeline, T input) {
-        RunSettings.requireName(name, "step");
+        requireName(name, "step");
         requireNonNull(pipeline, "pipeline");
         return FutureSteps.record(journal, name, StepKind.ACTION, record -> pipeline.runWithin(record, input));
     }
 
     @Override
     public void skip(String name) {
-        journal.skip(RunSettings.requireName(name, "step"));
+        journal.skip(requireName(name, "step"));
     }
 
     @Override

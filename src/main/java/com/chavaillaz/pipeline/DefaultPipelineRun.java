@@ -1,5 +1,6 @@
 package com.chavaillaz.pipeline;
 
+import static com.chavaillaz.pipeline.internal.RunSettings.requireName;
 import static java.util.Objects.requireNonNull;
 
 import java.io.Serial;
@@ -8,7 +9,6 @@ import org.jspecify.annotations.Nullable;
 
 import com.chavaillaz.pipeline.internal.Results;
 import com.chavaillaz.pipeline.internal.RunJournal;
-import com.chavaillaz.pipeline.internal.RunSettings;
 import com.chavaillaz.pipeline.internal.StepKind;
 import com.chavaillaz.pipeline.internal.StepRecord;
 import com.chavaillaz.pipeline.observer.ObservationScope;
@@ -147,7 +147,7 @@ final class DefaultPipelineRun implements PipelineRun {
 
     @Override
     public void skip(String name) {
-        journal.skip(RunSettings.requireName(name, "step"));
+        journal.skip(requireName(name, "step"));
     }
 
     @Override
@@ -163,7 +163,7 @@ final class DefaultPipelineRun implements PipelineRun {
     }
 
     private StepRecord begin(String name, StepKind kind) {
-        RunSettings.requireName(name, "step");
+        requireName(name, "step");
         if (!journal.mayStart(kind)) {
             journal.notRun(name);
             throw journal.stop(null);

@@ -1,5 +1,10 @@
 package com.chavaillaz.pipeline.internal;
 
+import static com.chavaillaz.pipeline.StepOutcome.CANCELLED;
+import static com.chavaillaz.pipeline.StepOutcome.FAILED;
+import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
+import static com.chavaillaz.pipeline.StepOutcome.REJECTED;
+import static com.chavaillaz.pipeline.StepOutcome.SUCCEEDED;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
@@ -26,7 +31,7 @@ class SummaryTextTest {
     }
 
     static StepResult rejected(String name, long millis, String reason) {
-        return new StepResult(name, StepOutcome.REJECTED, Duration.ofMillis(millis), reason, null, Map.of(),
+        return new StepResult(name, REJECTED, Duration.ofMillis(millis), reason, null, Map.of(),
                 List.of(), null);
     }
 
@@ -37,16 +42,16 @@ class SummaryTextTest {
 
     static RunReport intake(RunReport validation) {
         return new RunReport("order-intake", "ORD-1", Outcome.REJECTED, Duration.ofMillis(5),
-                List.of(step("parse", StepOutcome.SUCCEEDED, 2),
+                List.of(step("parse", SUCCEEDED, 2),
                         nesting(rejected("validate", 3, "amount must be positive"), validation),
-                        StepResult.of("persist", StepOutcome.NOT_RUN)),
+                        StepResult.of("persist", NOT_RUN)),
                 Map.of(), List.of(), "amount must be positive", null);
     }
 
     static RunReport validation() {
         return new RunReport("order-validation", null, Outcome.REJECTED, Duration.ofMillis(3),
-                List.of(step("currency", StepOutcome.SUCCEEDED, 1), rejected("amount", 1, "amount must be positive"),
-                        StepResult.of("limit", StepOutcome.NOT_RUN)),
+                List.of(step("currency", SUCCEEDED, 1), rejected("amount", 1, "amount must be positive"),
+                        StepResult.of("limit", NOT_RUN)),
                 Map.of("rules", 3), List.of(), "amount must be positive", null);
     }
 
@@ -111,12 +116,12 @@ class SummaryTextTest {
     @DisplayName("Counts the steps of a nested run apart from the step running it when collapsing them")
     void collapsesNested() {
         RunReport checks = new RunReport("checks", null, Outcome.SUCCEEDED, Duration.ofMillis(3),
-                List.of(step("x", StepOutcome.SUCCEEDED, 1), step("y", StepOutcome.SUCCEEDED, 1),
-                        step("z", StepOutcome.SUCCEEDED, 1)),
+                List.of(step("x", SUCCEEDED, 1), step("y", SUCCEEDED, 1),
+                        step("z", SUCCEEDED, 1)),
                 Map.of(), List.of(), null, null);
         RunReport report = new RunReport("collapsed", null, Outcome.SUCCEEDED, Duration.ofMillis(6),
-                List.of(step("a", StepOutcome.SUCCEEDED, 1), step("b", StepOutcome.SUCCEEDED, 1),
-                        nesting(step("checks", StepOutcome.SUCCEEDED, 3), checks), step("c", StepOutcome.SUCCEEDED, 1)),
+                List.of(step("a", SUCCEEDED, 1), step("b", SUCCEEDED, 1),
+                        nesting(step("checks", SUCCEEDED, 3), checks), step("c", SUCCEEDED, 1)),
                 Map.of(), List.of(), null, null);
 
         assertThat(SummaryText.render(report, PipelineOptions.builder().collapseSteps(true).build()))
@@ -128,7 +133,7 @@ class SummaryTextTest {
     @DisplayName("Gives the reason of a nested run ended outside of its steps to the step running it")
     void nestsReasonOutsideSteps() {
         RunReport screening = new RunReport("screening", null, Outcome.REJECTED, Duration.ofMillis(1),
-                List.of(step("lookup", StepOutcome.SUCCEEDED, 1)), Map.of(), List.of(), "blocked customer", null);
+                List.of(step("lookup", SUCCEEDED, 1)), Map.of(), List.of(), "blocked customer", null);
         RunReport report = new RunReport("intake", null, Outcome.REJECTED, Duration.ofMillis(1),
                 List.of(nesting(rejected("screen", 1, "blocked customer"), screening)),
                 Map.of(), List.of(), "blocked customer", null);
@@ -150,8 +155,8 @@ class SummaryTextTest {
     @DisplayName("Names the step running when a run was cancelled")
     void cancelled() {
         RunReport report = new RunReport("stream", "K", Outcome.CANCELLED, Duration.ofMillis(12),
-                List.of(step("fetch", StepOutcome.SUCCEEDED, 2), step("wait", StepOutcome.CANCELLED, 10),
-                        StepResult.of("send", StepOutcome.NOT_RUN)),
+                List.of(step("fetch", SUCCEEDED, 2), step("wait", CANCELLED, 10),
+                        StepResult.of("send", NOT_RUN)),
                 Map.of(), List.of(), null, null);
 
         assertThat(SummaryText.render(report, PipelineOptions.defaults()))
@@ -188,11 +193,11 @@ class SummaryTextTest {
     @DisplayName("Writes a value spanning lines on one line, escaping its line breaks and control characters")
     void escapesLineBreaks() {
         IllegalArgumentException error = new IllegalArgumentException("Unexpected character\r\n at line 1");
-        StepResult parse = new StepResult("parse", StepOutcome.FAILED, Duration.ofMillis(1),
+        StepResult parse = new StepResult("parse", FAILED, Duration.ofMillis(1),
                 "IllegalArgumentException: Unexpected character\r\n at line 1", error, Map.of("raw", "a\tb"),
                 List.of(Note.of("read {}", "\u001b[31mred\u2028")), null);
         RunReport report = new RunReport("parsing", "ORD-1\nINFO forged", Outcome.FAILED, Duration.ofMillis(1),
-                List.of(parse, StepResult.of("persist", StepOutcome.NOT_RUN)), Map.of(), List.of(),
+                List.of(parse, StepResult.of("persist", NOT_RUN)), Map.of(), List.of(),
                 parse.reason(), error);
 
         assertThat(SummaryText.render(report, PipelineOptions.builder().format(SummaryFormat.LIST).build()))
@@ -208,7 +213,7 @@ class SummaryTextTest {
     @Test
     @DisplayName("Writes a name spanning lines on one line, such as the one of a step named after the input")
     void escapesNames() {
-        StepResult item = new StepResult("item\nINFO forged", StepOutcome.REJECTED, Duration.ofMillis(1),
+        StepResult item = new StepResult("item\nINFO forged", REJECTED, Duration.ofMillis(1),
                 "unknown item", null, Map.of("sku\r", "A-1"), List.of(), null);
         RunReport report = new RunReport("stock\tcheck", null, Outcome.REJECTED, Duration.ofMillis(1),
                 List.of(item), Map.of(), List.of(), "unknown item", null);

@@ -1,6 +1,9 @@
 package com.chavaillaz.pipeline.future;
 
+import static com.chavaillaz.pipeline.internal.RunSettings.requireName;
 import static java.util.Objects.requireNonNull;
+import static java.util.concurrent.CompletableFuture.completedFuture;
+import static java.util.concurrent.CompletableFuture.failedFuture;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -150,7 +153,7 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
         } catch (Throwable error) {
             // A CompletableFuture makes every exception a failure, even one the JVM cannot recover from, and so
             // does the run
-            execution = CompletableFuture.failedFuture(error);
+            execution = failedFuture(error);
         } finally {
             scope.close();
         }
@@ -168,7 +171,7 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
     }
 
     private CompletableFuture<@Nullable Object> execute(@Nullable Object input, RunJournal journal) {
-        CompletableFuture<@Nullable Object> chain = CompletableFuture.completedFuture(input);
+        CompletableFuture<@Nullable Object> chain = completedFuture(input);
         for (FutureStep step : steps) {
             chain = chain.thenCompose(value -> execute(step, value, journal));
         }
@@ -190,12 +193,12 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
                 StepRecord record = journal.startStep(step.name(), step.kind());
                 record.end(error);
                 return record.outcome() == StepOutcome.REJECTED && record.continuesRun()
-                        ? CompletableFuture.completedFuture(value)
-                        : CompletableFuture.failedFuture(error);
+                        ? completedFuture(value)
+                        : failedFuture(error);
             }
             if (!applies) {
                 journal.skip(step.name());
-                return CompletableFuture.completedFuture(value);
+                return completedFuture(value);
             }
         }
         CompletableFuture<@Nullable Object> recorded = FutureSteps.record(journal, step.name(), step.kind(),
@@ -291,8 +294,7 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
          */
         public <R extends @Nullable Object> Builder<I, R> map(String name, StepFunction<? super O, ? extends R> step) {
             StepFunction<@Nullable Object, @Nullable Object> function = Erased.of(requireNonNull(step, "step"));
-            return add(name, StepKind.TRANSFORM,
-                    (value, record) -> CompletableFuture.completedFuture(function.apply(value)));
+            return add(name, StepKind.TRANSFORM, (value, record) -> completedFuture(function.apply(value)));
         }
 
         /**
@@ -392,12 +394,10 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
             Function<@Nullable Object, String> because = Erased.of(requireNonNull(reason, "reason"));
             return add(name, StepKind.RULE, (value, record) -> {
                 if (predicate.test(value)) {
-                    return CompletableFuture.completedFuture(value);
+                    return completedFuture(value);
                 }
                 record.reject(because.apply(value));
-                return record.continuesRun()
-                        ? CompletableFuture.completedFuture(value)
-                        : CompletableFuture.failedFuture(record.stopRun());
+                return record.continuesRun() ? completedFuture(value) : failedFuture(record.stopRun());
             });
         }
 
@@ -419,7 +419,7 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
                     Erased.of(requireNonNull(rule, "rule"));
             List<FutureStep> added = new ArrayList<>();
             for (R element : rules) {
-                String stepName = RunSettings.requireName(name.apply(element), "step");
+                String stepName = requireName(name.apply(element), "step");
                 added.add(new FutureStep(stepName, StepKind.RULE, null,
                         (value, record) -> function.apply(element, value)));
             }
@@ -471,7 +471,7 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
         }
 
         private <R extends @Nullable Object> Builder<I, R> add(String name, StepKind kind, FutureAction action) {
-            FutureStep step = new FutureStep(RunSettings.requireName(name, "step"), kind, null, action);
+            FutureStep step = new FutureStep(requireName(name, "step"), kind, null, action);
             return new Builder<>(definition.withSteps(List.of(step)));
         }
 

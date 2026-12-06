@@ -1,5 +1,6 @@
 package com.chavaillaz.pipeline.reactor;
 
+import static com.chavaillaz.pipeline.internal.RunSettings.requireName;
 import static java.util.Objects.requireNonNull;
 
 import java.util.function.Function;
@@ -10,7 +11,6 @@ import reactor.core.publisher.Mono;
 import com.chavaillaz.pipeline.StepCondition;
 import com.chavaillaz.pipeline.StepContext;
 import com.chavaillaz.pipeline.internal.RunJournal;
-import com.chavaillaz.pipeline.internal.RunSettings;
 import com.chavaillaz.pipeline.internal.StepKind;
 
 /**
@@ -36,31 +36,31 @@ final class DefaultReactorRun implements ReactorRun {
 
     @Override
     public <T> Function<Mono<T>, Mono<T>> step(String name) {
-        RunSettings.requireName(name, "step");
+        requireName(name, "step");
         return mono -> ReactorSteps.record(journal, name, StepKind.ACTION, record -> mono);
     }
 
     @Override
     public <T> Function<Mono<T>, Mono<T>> rule(String name) {
-        RunSettings.requireName(name, "rule");
+        requireName(name, "rule");
         return mono -> ReactorSteps.record(journal, name, StepKind.RULE, record -> mono);
     }
 
     @Override
     public <T> Mono<T> step(String name, Function<StepContext, ? extends Mono<T>> step) {
-        RunSettings.requireName(name, "step");
+        requireName(name, "step");
         return ReactorSteps.record(journal, name, StepKind.ACTION, step::apply);
     }
 
     @Override
     public <T> Mono<T> rule(String name, Function<StepContext, ? extends Mono<T>> rule) {
-        RunSettings.requireName(name, "rule");
+        requireName(name, "rule");
         return ReactorSteps.record(journal, name, StepKind.RULE, rule::apply);
     }
 
     @Override
     public Mono<Boolean> check(String name, StepCondition<?> condition, String reason) {
-        RunSettings.requireName(name, "check");
+        requireName(name, "check");
         requireNonNull(condition, "condition");
         requireNonNull(reason, "reason");
         return ReactorSteps.record(journal, name, StepKind.RULE, record -> {
@@ -74,14 +74,14 @@ final class DefaultReactorRun implements ReactorRun {
 
     @Override
     public <T, R> Mono<R> pipeline(String name, ReactorPipeline<T, R> pipeline, T input) {
-        RunSettings.requireName(name, "step");
+        requireName(name, "step");
         requireNonNull(pipeline, "pipeline");
         return ReactorSteps.record(journal, name, StepKind.ACTION, record -> pipeline.runWithin(record, input));
     }
 
     @Override
     public void skip(String name) {
-        journal.skip(RunSettings.requireName(name, "step"));
+        journal.skip(requireName(name, "step"));
     }
 
     @Override
