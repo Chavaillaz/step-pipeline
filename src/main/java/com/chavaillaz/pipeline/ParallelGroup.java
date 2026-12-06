@@ -74,10 +74,11 @@ final class ParallelGroup {
                     started.add(start);
                 }
             }
-        } catch (InterruptedException interrupted) {
-            // A condition interrupted on the thread of the run: the group stops as it would while waiting for its steps
+        } catch (InterruptedException | CancellationException stopped) {
+            // A condition interrupted on the thread of the run, or the run cancelled while one ran: the group stops as
+            // it would while waiting for its steps
             cancel(started);
-            throw interrupted;
+            throw stopped;
         }
         List<@Nullable Throwable> errors = await(started, begin);
         Throwable failure = null;
@@ -110,7 +111,8 @@ final class ParallelGroup {
      * Starts a step of the group on the executor, unless its condition does not hold.
      *
      * @return The step started, or {@code null} when skipped
-     * @throws InterruptedException If its condition is interrupted, on the thread of the run
+     * @throws InterruptedException  If its condition is interrupted, on the thread of the run
+     * @throws CancellationException If the run ended before the step started
      */
     private @Nullable Started start(SyncStep member, @Nullable Object value, RunJournal journal,
                                     Handoff handoff, long begin) throws InterruptedException {
@@ -131,6 +133,10 @@ final class ParallelGroup {
                 journal.skip(member.name());
                 return null;
             }
+        }
+        if (journal.ended()) {
+            // Cancelled while a condition ran, such as with the step the run is nested in
+            throw journal.endedBefore(member.name());
         }
         StepRecord record = journal.startStep(member.name(), member.kind());
         FutureTask<@Nullable Throwable> task = new FutureTask<>(() -> run(member, value, record, handoff, begin));

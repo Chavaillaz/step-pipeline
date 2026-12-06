@@ -973,6 +973,79 @@ class PipelineParallelTest {
                     tuple("score", CANCELLED));
         }
 
+        @Test
+        @DisplayName("Starts no step of the run nested in a step the deadline ends while its condition runs")
+        void stopsNestedRunAtCondition() throws Exception {
+            CountDownLatch release = new CountDownLatch(1);
+            AtomicBoolean flagged = new AtomicBoolean();
+            Pipeline<String, String> screening = Pipeline.<String>builder("screening")
+                    .options(options)
+                    .step("flag", value -> flagged.set(true))
+                    .when(value -> stubbornly(release))
+                    .build();
+
+            evaluateLate(screening, release);
+
+            assertThat(flagged).isFalse();
+            assertThat(outcomes(step(writer.single(), "screen").nested())).containsExactly(
+                    tuple("flag", NOT_RUN));
+        }
+
+        @Test
+        @DisplayName("Stops the group nested in a step the deadline ends while a condition runs, its steps cancelled")
+        void stopsNestedGroupAtCondition() throws Exception {
+            CountDownLatch release = new CountDownLatch(1);
+            CountDownLatch interrupted = new CountDownLatch(1);
+            AtomicBoolean flagged = new AtomicBoolean();
+            // An executor of its own, left running for the step the nested group might start once released
+            try (ExecutorService nestedExecutor = Executors.newVirtualThreadPerTaskExecutor()) {
+                Pipeline<String, String> screening = Pipeline.<String>builder("screening")
+                        .options(options)
+                        .parallel(nestedExecutor, group -> group
+                                .step("score", value -> {
+                                    try {
+                                        Thread.sleep(SECONDS.toMillis(TIMEOUT));
+                                    } catch (InterruptedException expected) {
+                                        interrupted.countDown();
+                                    }
+                                })
+                                .step("flag", value -> flagged.set(true))
+                                .when(value -> stubbornly(release)))
+                        .build();
+
+                evaluateLate(screening, release);
+            }
+
+            await(interrupted);
+            assertThat(flagged).isFalse();
+            assertThat(outcomes(step(writer.single(), "screen").nested())).containsExactly(
+                    tuple("score", CANCELLED), tuple("flag", NOT_RUN));
+        }
+
+        /**
+         * Runs a pipeline nested in a step of a group whose deadline passes, then releases it and waits for its end.
+         */
+        void evaluateLate(Pipeline<String, String> nested, CountDownLatch release) throws InterruptedException {
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("checkout")
+                    .options(options)
+                    .parallel(executor, DEADLINE, group -> group
+                            .step("screen", nested))
+                    .build();
+
+            pipeline.evaluate("value");
+            release.countDown();
+            executor.shutdown();
+            assertThat(executor.awaitTermination(TIMEOUT, SECONDS)).isTrue();
+        }
+
+        /**
+         * Holds once released, after waiting as {@link #stubborn(CountDownLatch)} does.
+         */
+        static boolean stubbornly(CountDownLatch release) throws InterruptedException {
+            stubborn(release);
+            return true;
+        }
+
         /**
          * Waits for a release, going on waiting once interrupted, as some blocking calls do.
          */

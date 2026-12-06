@@ -189,6 +189,10 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
                 journal.skip(step.name());
                 return value;
             }
+            if (journal.ended()) {
+                // Cancelled while the condition ran, such as with the step the run is nested in
+                throw journal.endedBefore(step.name());
+            }
         }
         StepRecord record = journal.startStep(step.name(), step.kind());
         Object next;
