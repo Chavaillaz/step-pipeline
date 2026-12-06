@@ -63,13 +63,15 @@ final class DefaultReactorRun implements ReactorRun {
         requireName(name, "check");
         requireNonNull(condition, "condition");
         requireNonNull(reason, "reason");
-        return ReactorSteps.record(journal, name, StepKind.RULE, record -> {
+        Mono<Boolean> checked = ReactorSteps.record(journal, name, StepKind.RULE, record -> {
             if (condition.test()) {
                 return Mono.just(Boolean.TRUE);
             }
             record.reject(reason);
             return record.continuesRun() ? Mono.just(Boolean.FALSE) : Mono.error(journal.stop(reason));
         });
+        // A condition rejecting the input by throwing leaves the step empty when the run goes on
+        return checked.defaultIfEmpty(Boolean.FALSE);
     }
 
     @Override

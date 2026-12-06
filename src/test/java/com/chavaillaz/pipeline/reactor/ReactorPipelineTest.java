@@ -598,6 +598,24 @@ class ReactorPipelineTest {
         }
 
         @Test
+        @DisplayName("Emits false for a check whose condition rejects the input, when the pipeline continues")
+        void emitsCheckRejectedByCondition() {
+            AtomicReference<Boolean> holds = new AtomicReference<>();
+            ReactorPipeline<Integer, Boolean> pipeline = ReactorPipeline.<Integer>builder("continuing")
+                    .options(options)
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .body((input, run) -> run.check("known", () -> {
+                        throw new RejectedException("unknown");
+                    }, "must be known").doOnNext(holds::set));
+
+            StepVerifier.create(pipeline.evaluate(5).map(PipelineResult::outcome))
+                    .expectNext(Outcome.REJECTED)
+                    .verifyComplete();
+            assertThat(holds).hasValue(false);
+            assertThat(outcomes(writer.single())).containsExactly(tuple("known", REJECTED));
+        }
+
+        @Test
         @DisplayName("Refuses a check without reason when called, rather than rejecting without one")
         void refusesCheckWithoutReason() {
             ReactorPipeline<String, Boolean> pipeline = ReactorPipeline.<String>builder("unexplained")
