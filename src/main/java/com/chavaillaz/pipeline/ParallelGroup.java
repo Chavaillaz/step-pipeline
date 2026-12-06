@@ -182,8 +182,9 @@ final class ParallelGroup {
             }
         } catch (InterruptedException interrupted) {
             for (Started running : started) {
-                running.ending().cancel(true);
+                // Cancelled before it is interrupted: the step the interruption stops then fails nothing
                 running.record().cancel();
+                running.ending().cancel(true);
             }
             throw interrupted;
         }

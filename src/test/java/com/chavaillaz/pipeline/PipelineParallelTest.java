@@ -44,6 +44,11 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 
+import com.chavaillaz.pipeline.observer.ObservationScope;
+import com.chavaillaz.pipeline.observer.PipelineObserver;
+import com.chavaillaz.pipeline.observer.RunObservation;
+import com.chavaillaz.pipeline.observer.StepObservation;
+import com.chavaillaz.pipeline.observer.StepStart;
 import com.chavaillaz.pipeline.summary.RecordingWriter;
 
 @DisplayName("Pipeline with parallel steps")
@@ -560,6 +565,74 @@ class PipelineParallelTest {
             assertThat(outcomes(writer.single())).containsExactly(tuple("reserve", CANCELLED),
                     tuple("fraud", CANCELLED), tuple("persist", NOT_RUN));
             await(interrupted);
+        }
+
+        @Test
+        @DisplayName("Cancels a step that its interruption stops at once, rather than failing it")
+        void cancelsBeforeInterrupting() throws Exception {
+            CountDownLatch blocked = new CountDownLatch(1);
+            CountDownLatch ended = new CountDownLatch(1);
+            PipelineObserver endings = run -> new RunObservation() {
+
+                @Override
+                public StepObservation startStep(StepStart step) {
+                    return new StepObservation() {
+
+                        @Override
+                        public ObservationScope makeCurrent() {
+                            return ObservationScope.noop();
+                        }
+
+                        @Override
+                        public void end(StepResult result) {
+                            ended.countDown();
+                        }
+
+                    };
+                }
+
+                @Override
+                public ObservationScope makeCurrent() {
+                    return ObservationScope.noop();
+                }
+
+                @Override
+                public void end(RunReport report) {
+                    // Only the end of the step matters
+                }
+
+            };
+            // Slow to come back from interrupting its thread: the step the interruption stops ends meanwhile
+            Executor slowToInterrupt = task -> new Thread(task) {
+
+                @Override
+                public void interrupt() {
+                    super.interrupt();
+                    if (Thread.currentThread() != this) {
+                        try {
+                            ended.await(TIMEOUT, SECONDS);
+                        } catch (InterruptedException ignored) {
+                            // Interrupted in turn, the thread interrupting it stops waiting
+                        }
+                    }
+                }
+
+            }.start();
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("interrupted")
+                    .options(options.toBuilder().observer(endings).build())
+                    .parallel(slowToInterrupt, group -> group
+                            .step("fraud", value -> {
+                                blocked.countDown();
+                                new CountDownLatch(1).await();
+                            }))
+                    .build();
+            Thread runner = Thread.ofPlatform().start(() -> pipeline.evaluate("value"));
+
+            await(blocked);
+            runner.interrupt();
+            assertThat(runner.join(Duration.ofSeconds(TIMEOUT))).isTrue();
+
+            assertThat(outcomes(writer.single())).containsExactly(tuple("fraud", CANCELLED));
         }
 
         @Test
