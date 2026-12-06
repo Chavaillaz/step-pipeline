@@ -8,6 +8,9 @@ import com.chavaillaz.pipeline.summary.SummaryWriter;
 
 /**
  * A source of time moving only when a test moves it, so that the durations of a summary are known in advance.
+ * <p>
+ * A step takes its end after its function returns: a thread that function releases can move the time first, unless
+ * released by an observer of the end of the step instead.
  */
 public final class ManualTicker implements LongSupplier {
 

@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -65,6 +66,42 @@ class PipelineParallelTest {
         if (!latch.await(TIMEOUT, SECONDS)) {
             throw new TimeoutException("Not released in time");
         }
+    }
+
+    /**
+     * Observes the steps of the runs, giving each to the action once ended, its duration taken.
+     */
+    static PipelineObserver onStepEnd(Consumer<StepResult> action) {
+        return run -> new RunObservation() {
+
+            @Override
+            public StepObservation startStep(StepStart step) {
+                return new StepObservation() {
+
+                    @Override
+                    public ObservationScope makeCurrent() {
+                        return ObservationScope.noop();
+                    }
+
+                    @Override
+                    public void end(StepResult result) {
+                        action.accept(result);
+                    }
+
+                };
+            }
+
+            @Override
+            public ObservationScope makeCurrent() {
+                return ObservationScope.noop();
+            }
+
+            @Override
+            public void end(RunReport report) {
+                // Only the ends of the steps matter
+            }
+
+        };
     }
 
     @AfterEach
@@ -106,17 +143,20 @@ class PipelineParallelTest {
         @DisplayName("Lists the steps in the order declared, each timed from the start of the group")
         void listsInOrder() {
             CountDownLatch quickEnded = new CountDownLatch(1);
+            // Released once quick took its end: released by its function, slow could move the time on before
+            PipelineObserver endings = onStepEnd(result -> {
+                if (result.name().equals("quick")) {
+                    quickEnded.countDown();
+                }
+            });
             Pipeline<String, String> pipeline = Pipeline.<String>builder("order")
-                    .options(options)
+                    .options(options.toBuilder().observer(endings).build())
                     .parallel(executor, group -> group
                             .step("slow", value -> {
                                 await(quickEnded);
                                 ticker.advanceMillis(10);
                             })
-                            .step("quick", value -> {
-                                ticker.advanceMillis(5);
-                                quickEnded.countDown();
-                            }))
+                            .step("quick", value -> ticker.advanceMillis(5)))
                     .build();
 
             pipeline.run("value");
@@ -572,36 +612,7 @@ class PipelineParallelTest {
         void cancelsBeforeInterrupting() throws Exception {
             CountDownLatch blocked = new CountDownLatch(1);
             CountDownLatch ended = new CountDownLatch(1);
-            PipelineObserver endings = run -> new RunObservation() {
-
-                @Override
-                public StepObservation startStep(StepStart step) {
-                    return new StepObservation() {
-
-                        @Override
-                        public ObservationScope makeCurrent() {
-                            return ObservationScope.noop();
-                        }
-
-                        @Override
-                        public void end(StepResult result) {
-                            ended.countDown();
-                        }
-
-                    };
-                }
-
-                @Override
-                public ObservationScope makeCurrent() {
-                    return ObservationScope.noop();
-                }
-
-                @Override
-                public void end(RunReport report) {
-                    // Only the end of the step matters
-                }
-
-            };
+            PipelineObserver endings = onStepEnd(result -> ended.countDown());
             // Slow to come back from interrupting its thread: the step the interruption stops ends meanwhile
             Executor slowToInterrupt = task -> new Thread(task) {
 
