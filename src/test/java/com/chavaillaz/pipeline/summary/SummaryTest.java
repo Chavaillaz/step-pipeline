@@ -25,6 +25,7 @@ import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.RejectedException;
+import com.chavaillaz.pipeline.RejectionPolicy;
 import com.chavaillaz.pipeline.StepContext;
 import com.chavaillaz.pipeline.reactor.ReactorPipeline;
 
@@ -286,6 +287,57 @@ class SummaryTest {
 
             assertThat(logs.message("com.chavaillaz.pipeline.outside")).isEqualTo("outside failed in <0.1 ms "
                     + "(IllegalStateException: Between steps; source=queue; received value): ✔ first <0.1 ms");
+        }
+
+        @Test
+        @DisplayName("Shows the reason of a rejection thrown outside of the steps after them, next to the run or its step")
+        void showsRejectionAfterSteps() {
+            Pipeline<Integer, Integer> validation = Pipeline.<Integer>builder("order-validation")
+                    .options(PipelineOptions.builder().ticker(ticker).build())
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .body((amount, run) -> {
+                        boolean positive = run.check("amount", () -> amount > 0, "amount must be positive");
+                        boolean even = run.check("parity", () -> amount % 2 == 0, "amount must be even");
+                        if (!positive || !even) {
+                            throw new RejectedException("invalid order");
+                        }
+                        return amount;
+                    });
+            Pipeline<Integer, Integer> intake = Pipeline.<Integer>builder("order-intake")
+                    .options(PipelineOptions.builder().ticker(ticker).build())
+                    .pipeline("validate", validation)
+                    .build();
+
+            validation.evaluate(-3);
+            intake.evaluate(-3);
+
+            assertThat(logs.message("com.chavaillaz.pipeline.order-validation")).isEqualTo("order-validation "
+                    + "rejected by amount, parity in <0.1 ms (invalid order): ✘ amount <0.1 ms (amount must be "
+                    + "positive), ✘ parity <0.1 ms (amount must be even)");
+            assertThat(logs.message(LOGGER)).isEqualTo("order-intake rejected by validate/amount, validate/parity "
+                    + "in <0.1 ms: ✘ validate <0.1 ms (invalid order) [✘ amount <0.1 ms (amount must be positive), "
+                    + "✘ parity <0.1 ms (amount must be even)]");
+        }
+
+        @Test
+        @DisplayName("Shows a reason once when a rejection thrown outside of the steps repeats the one of a step")
+        void showsRepeatedReasonOnce() {
+            Pipeline<String, String> shipping = Pipeline.<String>builder("shipping")
+                    .options(PipelineOptions.builder().ticker(ticker).build())
+                    .body((order, run) -> {
+                        try {
+                            return run.step("reserve", () -> {
+                                throw new RejectedException("out of stock");
+                            });
+                        } catch (RejectedException rejection) {
+                            throw new RejectedException(rejection.reason());
+                        }
+                    });
+
+            shipping.evaluate("ORD-1");
+
+            assertThat(logs.message("com.chavaillaz.pipeline.shipping"))
+                    .isEqualTo("shipping rejected by reserve in <0.1 ms: ✘ reserve <0.1 ms (out of stock)");
         }
 
         @Test

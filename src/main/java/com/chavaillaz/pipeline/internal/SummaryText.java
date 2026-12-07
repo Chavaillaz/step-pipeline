@@ -50,9 +50,8 @@ public final class SummaryText {
             text.append(", slower than ").append(Durations.format(slowRun));
         }
         String details = details(null, report.attributes(), report.notes(), shownNotes(report), options);
-        String reason = report.reason();
-        if (reason != null && report.decidingSteps().isEmpty()) {
-            // Ended outside of its steps: the reason has no step to stand next to
+        String reason = ownReason(report);
+        if (reason != null) {
             details = join("; ", shown(reason, options), details);
         }
         if (details != null) {
@@ -89,6 +88,27 @@ public final class SummaryText {
             case CANCELLED -> steps.isEmpty() ? "cancelled" : "cancelled at " + steps;
         });
         return text.toString();
+    }
+
+    /**
+     * Gives the reason of a run that no step shows: the whole reason of a run ended outside of its steps, or the one
+     * of a rejection thrown outside of them after steps rejected the input.
+     *
+     * @param report What the run did
+     * @return The reason, or {@code null} when the steps show it
+     */
+    private static @Nullable String ownReason(RunReport report) {
+        List<StepResult> deciding = report.decidingSteps();
+        if (deciding.isEmpty()) {
+            return report.reason();
+        }
+        Throwable error = report.error();
+        if (report.outcome() != Outcome.REJECTED || error == null
+                || report.steps().stream().anyMatch(step -> step.error() == error)) {
+            return null;
+        }
+        String reason = Results.reasonOf(error);
+        return deciding.stream().anyMatch(step -> reason.equals(step.reason())) ? null : reason;
     }
 
     private static boolean shownNotes(RunReport report) {
@@ -145,8 +165,8 @@ public final class SummaryText {
         if (nested == null) {
             return details(step.reason(), step.attributes(), step.notes(), showNotes, options);
         }
-        // The steps of the nested run show the reason it ended with, unless it ended outside of them
-        String reason = nested.decidingSteps().isEmpty() ? step.reason() : null;
+        // The steps of the nested run show their reasons, and the step the reason none of them shows
+        String reason = nested.decidingSteps().isEmpty() ? step.reason() : ownReason(nested);
         Map<String, @Nullable Object> attributes = new LinkedHashMap<>(step.attributes());
         attributes.putAll(nested.attributes());
         List<Note> notes = new ArrayList<>(step.notes());
