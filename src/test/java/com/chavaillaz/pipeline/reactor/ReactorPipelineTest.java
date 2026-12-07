@@ -412,6 +412,22 @@ class ReactorPipelineTest {
         }
 
         @Test
+        @DisplayName("Makes the first step current for the code its publisher runs once requested")
+        void keepsFirstStepWhenRequested() {
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("requested")
+                    .options(options)
+                    .flatMap("lookup", value -> Mono.fromCallable(() -> {
+                        StepContext.current().attribute("customer", value);
+                        return value;
+                    }))
+                    .map("upper", value -> value.toUpperCase(java.util.Locale.ROOT))
+                    .build();
+
+            StepVerifier.create(pipeline.run("c-42")).expectNext("C-42").verifyComplete();
+            assertThat(step(writer.single(), "lookup").attributes()).containsEntry("customer", "c-42");
+        }
+
+        @Test
         @DisplayName("Refuses a condition on a step producing the value of the next ones")
         void refusesConditionOnMap() {
             ReactorPipeline.Builder<String, Integer> builder = ReactorPipeline.<String>builder("map")

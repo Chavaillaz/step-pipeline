@@ -1,18 +1,23 @@
 package com.chavaillaz.pipeline.internal;
 
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
+
 import org.jspecify.annotations.Nullable;
 
 import com.chavaillaz.pipeline.observer.ObservationScope;
 
 /**
- * Makes a step current while its publisher is subscribed, except for the signals the publisher emits meanwhile: they
- * reach the next operators outside the step, as later signals do.
+ * Makes a step current while its publisher is subscribed or requested, except for the signals the publisher emits
+ * meanwhile: they reach the next operators outside the step, as later signals do.
  */
 public final class SubscriptionScope {
 
+    private static final AtomicReferenceFieldUpdater<SubscriptionScope, @Nullable Thread> ACTIVE =
+            AtomicReferenceFieldUpdater.newUpdater(SubscriptionScope.class, Thread.class, "active");
+
     private final StepRecord record;
-    // Set while subscribing, so that the signals of other threads, or later ones, pass straight on
-    private volatile @Nullable Thread subscribing;
+    // Set while subscribing or requesting, so that the signals of other threads, or later ones, pass straight on
+    private volatile @Nullable Thread active;
     private @Nullable ObservationScope scope;
 
     /**
@@ -30,14 +35,24 @@ public final class SubscriptionScope {
      * @param subscription The code subscribing
      */
     public void subscribe(Runnable subscription) {
-        scope = record.enter();
-        subscribing = Thread.currentThread();
-        try {
-            subscription.run();
-        } finally {
-            subscribing = null;
-            leave();
+        active = Thread.currentThread();
+        within(subscription);
+    }
+
+    /**
+     * Requests values of the publisher of the step, the step current meanwhile: the publisher may run its code then,
+     * such as {@code Mono.fromCallable(...)}, even once subscribed.
+     *
+     * @param request The code requesting the values
+     */
+    public void request(Runnable request) {
+        Thread current = Thread.currentThread();
+        if (active == current || !ACTIVE.compareAndSet(this, null, current)) {
+            // Within the subscription or one of its signals, or while another thread subscribes or requests
+            request.run();
+            return;
         }
+        within(request);
     }
 
     /**
@@ -46,7 +61,7 @@ public final class SubscriptionScope {
      * @param signal The code passing the signal on to the next operators
      */
     public void signal(Runnable signal) {
-        if (subscribing != Thread.currentThread() || scope == null) {
+        if (active != Thread.currentThread() || scope == null) {
             signal.run();
             return;
         }
@@ -55,6 +70,17 @@ public final class SubscriptionScope {
             signal.run();
         } finally {
             scope = record.enter();
+        }
+    }
+
+    private void within(Runnable action) {
+        try {
+            scope = record.enter();
+            action.run();
+        } finally {
+            // Left before another thread may request, as it then puts its own scope in its place
+            leave();
+            active = null;
         }
     }
 

@@ -29,8 +29,8 @@ final class ReactorSteps {
 
     /**
      * Records a step at each subscription: started then, and ended by its first terminal signal. The step is current
-     * while its publisher is built and subscribed, not for the signals the publisher emits, and its observers write
-     * their entries into the context it subscribes with.
+     * while its publisher is built, subscribed and requested, not for the signals the publisher emits, and its
+     * observers write their entries into the context it subscribes with.
      *
      * @param journal The journal of the run
      * @param name    The name of the step
@@ -131,8 +131,9 @@ final class ReactorSteps {
 
         @Override
         public void onSubscribe(Subscription subscription) {
-            // Within the step, as the publisher may run its code once requested, such as Mono.fromCallable(...)
-            actual.onSubscribe(subscription);
+            // Within the step, as the publisher may run its code once requested, such as Mono.fromCallable(...): so
+            // is a later request, such as from an operator subscribing to the step before passing it any demand
+            actual.onSubscribe(new StepSubscription(subscription, scope));
         }
 
         @Override
@@ -148,6 +149,26 @@ final class ReactorSteps {
         @Override
         public void onComplete() {
             scope.signal(actual::onComplete);
+        }
+
+    }
+
+    /**
+     * Requests the values of the publisher of a step with the step current.
+     *
+     * @param upstream The subscription to the publisher of the step
+     * @param scope    The scope making the step current
+     */
+    private record StepSubscription(Subscription upstream, SubscriptionScope scope) implements Subscription {
+
+        @Override
+        public void request(long n) {
+            scope.request(() -> upstream.request(n));
+        }
+
+        @Override
+        public void cancel() {
+            upstream.cancel();
         }
 
     }

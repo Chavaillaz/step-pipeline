@@ -29,6 +29,7 @@ import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.RejectedException;
 import com.chavaillaz.pipeline.RunReport;
+import com.chavaillaz.pipeline.StepContext;
 import com.chavaillaz.pipeline.summary.RecordingWriter;
 
 @DisplayName("Reactor pipeline nesting another")
@@ -69,6 +70,25 @@ class ReactorPipelineNestedTest {
                     tuple("parse", SUCCEEDED), tuple("validate", SUCCEEDED), tuple("persist", SUCCEEDED));
             assertThat(outcomes(step(report, "validate").nested())).containsExactly(
                     tuple("currency", SUCCEEDED), tuple("amount", SUCCEEDED), tuple("scale", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Makes the first nested step current for the code its publisher runs once requested")
+        void keepsNestedStepWhenRequested() {
+            ReactorPipeline<Integer, Integer> lookup = ReactorPipeline.<Integer>builder("lookup")
+                    .options(options)
+                    .flatMap("read", amount -> Mono.fromCallable(() -> {
+                        StepContext.current().attribute("read", amount);
+                        return amount;
+                    }))
+                    .map("scale", amount -> amount * 10)
+                    .build();
+
+            StepVerifier.create(intake(lookup).run("4")).expectNext(41).verifyComplete();
+
+            RunReport report = writer.single();
+            assertThat(step(report, "validate").attributes()).isEmpty();
+            assertThat(step(report, "validate/read").attributes()).containsEntry("read", 4);
         }
 
         @Test
