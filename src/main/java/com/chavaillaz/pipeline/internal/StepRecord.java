@@ -129,7 +129,8 @@ public final class StepRecord implements StepContext {
 
     /**
      * Makes the step the one running on this thread: for {@link StepContext#current()}, for its observation, and as
-     * a field in MDC, with its path when nested, along with the key a body may have set since its run started.
+     * a field in MDC, with its path when nested, along with the name of the outermost run and the key a body may have
+     * set since its run started.
      *
      * @return The scope to close on this same thread
      */

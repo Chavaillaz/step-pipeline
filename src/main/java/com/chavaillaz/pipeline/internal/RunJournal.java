@@ -120,7 +120,8 @@ public final class RunJournal {
     }
 
     /**
-     * Gives the fields a step of this run puts in MDC: its path, and the key of the outermost run, once known.
+     * Gives the fields a step of this run puts in MDC: its path, the name of the outermost run, and its key once
+     * known. An asynchronous step needs them all, running outside of the scope of its run.
      *
      * @param path The path of the step
      * @return The fields, by name
@@ -130,8 +131,8 @@ public final class RunJournal {
         String prefix = root.options().fieldPrefix();
         String rootKey = root.key();
         return rootKey != null
-                ? Map.of(prefix + "step", path, prefix + "key", rootKey)
-                : Map.of(prefix + "step", path);
+                ? Map.of(prefix + "name", root.pipeline(), prefix + "step", path, prefix + "key", rootKey)
+                : Map.of(prefix + "name", root.pipeline(), prefix + "step", path);
     }
 
     private RunJournal root() {

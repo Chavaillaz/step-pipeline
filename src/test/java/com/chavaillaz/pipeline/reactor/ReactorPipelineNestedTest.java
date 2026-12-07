@@ -12,6 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -274,19 +275,22 @@ class ReactorPipelineNestedTest {
         }
 
         @Test
-        @DisplayName("Puts the path of a nested step in MDC while it is subscribed")
+        @DisplayName("Puts the path of a nested step in MDC, with the name and key of the outer run")
         void putsPathInMdc() {
-            AtomicReference<@Nullable String> field = new AtomicReference<>();
+            AtomicReference<@Nullable Map<String, String>> fields = new AtomicReference<>();
             ReactorPipeline<Integer, Integer> nested = ReactorPipeline.<Integer>builder("order-validation")
                     .options(options)
                     .body((amount, run) -> Mono.fromCallable(() -> {
-                        field.set(MDC.get("pipeline.step"));
+                        fields.set(MDC.getCopyOfContextMap());
                         return amount;
                     }).transform(run.step("amount")));
 
             StepVerifier.create(intake(nested).run("4")).expectNext(5).verifyComplete();
 
-            assertThat(field).hasValue("validate/amount");
+            assertThat(fields.get())
+                    .containsEntry("pipeline.step", "validate/amount")
+                    .containsEntry("pipeline.name", "order-intake")
+                    .containsEntry("pipeline.key", "ORD-4");
             assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
         }
 

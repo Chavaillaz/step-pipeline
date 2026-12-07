@@ -12,12 +12,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.helpers.test.UniAssertSubscriber;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 
 import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Outcome;
@@ -158,6 +162,27 @@ class MutinyPipelineNestedTest {
             assertThat(outcomes(report)).containsExactly(
                     tuple("parse", SUCCEEDED), tuple("validate", CANCELLED), tuple("persist", NOT_RUN));
             assertThat(outcomes(step(report, "validate").nested())).containsExactly(tuple("wait", CANCELLED));
+        }
+
+        @Test
+        @DisplayName("Puts the path of a nested step in MDC, with the name and key of the outer run")
+        void putsPathInMdc() {
+            AtomicReference<@Nullable Map<String, String>> fields = new AtomicReference<>();
+            MutinyPipeline<Integer, Integer> nested = MutinyPipeline.<Integer>builder("order-validation")
+                    .options(options)
+                    .flatMap("amount", amount -> Uni.createFrom().item(() -> {
+                        fields.set(MDC.getCopyOfContextMap());
+                        return amount;
+                    }))
+                    .build();
+
+            subscribe(intake(nested).run("4")).awaitItem().assertItem(5);
+
+            assertThat(fields.get())
+                    .containsEntry("pipeline.step", "validate/amount")
+                    .containsEntry("pipeline.name", "order-intake")
+                    .containsEntry("pipeline.key", "ORD-4");
+            assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
         }
 
     }
