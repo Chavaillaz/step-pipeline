@@ -321,6 +321,23 @@ class PipelineNestedTest {
         }
 
         @Test
+        @DisplayName("Fails a step around the nested run with its checked exception, as with an unchecked one")
+        void failsStepAroundChecked() {
+            IOException gone = new IOException("disk gone");
+            Pipeline<String, Integer> intake = Pipeline.<String>builder("order-intake")
+                    .options(options)
+                    .body((input, run) -> run.step("fetch",
+                            () -> run.pipeline("load", reading(gone), Integer.parseInt(input))));
+
+            PipelineResult<Integer> result = intake.evaluate("4");
+
+            assertThat(result).isInstanceOfSatisfying(PipelineResult.Failed.class,
+                    failed -> assertThat(failed.error()).isSameAs(gone));
+            assertThat(step(result.report(), "fetch").error()).isSameAs(gone);
+            assertThat(step(result.report(), "fetch").reason()).isEqualTo("IOException: disk gone");
+        }
+
+        @Test
         @DisplayName("Gives the body a checked exception of the nested run in a PipelineException it can handle")
         void handlesChecked() {
             IOException gone = new IOException("disk gone");

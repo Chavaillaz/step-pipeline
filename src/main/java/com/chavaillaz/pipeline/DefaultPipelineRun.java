@@ -44,7 +44,7 @@ final class DefaultPipelineRun implements PipelineRun {
             record.succeed();
             return value;
         } catch (Throwable error) {
-            record.end(error);
+            record.end(stepError(error));
             throw error;
         } finally {
             scope.close();
@@ -60,7 +60,7 @@ final class DefaultPipelineRun implements PipelineRun {
             step.run();
             record.succeed();
         } catch (Throwable error) {
-            record.end(error);
+            record.end(stepError(error));
             throw error;
         } finally {
             scope.close();
@@ -76,7 +76,7 @@ final class DefaultPipelineRun implements PipelineRun {
             rule.run();
             record.succeed();
         } catch (Throwable error) {
-            record.end(error);
+            record.end(stepError(error));
             if (record.outcome() != StepOutcome.REJECTED || !journal.continuesAfter(record)) {
                 throw error;
             }
@@ -95,7 +95,7 @@ final class DefaultPipelineRun implements PipelineRun {
         try {
             holds = condition.test();
         } catch (Throwable error) {
-            record.end(error);
+            record.end(stepError(error));
             if (record.outcome() == StepOutcome.REJECTED && journal.continuesAfter(record)) {
                 return false;
             }
@@ -173,6 +173,17 @@ final class DefaultPipelineRun implements PipelineRun {
             throw journal.stop(null);
         }
         return journal.startStep(name, kind);
+    }
+
+    /**
+     * Gives the exception a step ended with: for a nested run it called, the checked exception that run failed with,
+     * as for an unchecked one, rather than the exception carrying it out of the body.
+     *
+     * @param error The exception the step threw
+     * @return The exception to record
+     */
+    private static Throwable stepError(Throwable error) {
+        return error instanceof NestedFailure nested ? requireNonNull(nested.getCause()) : error;
     }
 
     /**
