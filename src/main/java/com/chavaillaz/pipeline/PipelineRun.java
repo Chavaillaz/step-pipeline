@@ -82,9 +82,9 @@ public interface PipelineRun {
 
     /**
      * Runs another pipeline as a step, whose steps the summary of this run shows within it, the nested run writing
-     * no summary of its own. Its failure fails the step, and is thrown as {@link Pipeline#run(Object)} throws it: a
-     * checked exception in a {@link PipelineException}, this run failing with the exception itself unless the body
-     * handles it.
+     * no summary of its own. Its failure fails the step, or rejects it when the options of this run take its exception
+     * as a rejection. The exception is thrown as {@link Pipeline#run(Object)} throws it: a checked one in a
+     * {@link PipelineException}. Unless the body handles it, this run ends with the exception itself.
      *
      * @param name     The name of the step
      * @param pipeline The pipeline to run

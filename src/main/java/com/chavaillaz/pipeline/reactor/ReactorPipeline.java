@@ -300,8 +300,9 @@ public final class ReactorPipeline<I, O> {
         /**
          * Adds a step running another pipeline on the value, producing the value the next steps are given. The
          * nested run writes no summary: the summary of this run shows its steps within this step. Its rejection
-         * rejects this step and stops the run, and its failure fails this step, as does a nested body completing
-         * empty.
+         * rejects this step and stops the run. Its failure fails this step, or rejects it when the options of this run
+         * {@link PipelineOptions#isRejection(Throwable) take its exception as a rejection}. A nested body completing
+         * empty fails this step.
          *
          * @param name     The name of the step
          * @param pipeline The pipeline to run

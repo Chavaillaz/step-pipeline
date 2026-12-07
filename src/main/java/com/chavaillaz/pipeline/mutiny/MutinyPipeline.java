@@ -295,7 +295,8 @@ public final class MutinyPipeline<I extends @Nullable Object, O extends @Nullabl
         /**
          * Adds a step running another pipeline on the value, producing the value the next steps are given. The
          * nested run writes no summary: the summary of this run shows its steps within this step. Its rejection
-         * rejects this step and stops the run, and its failure fails this step.
+         * rejects this step and stops the run. Its failure fails this step, or rejects it when the options of this run
+         * {@link PipelineOptions#isRejection(Throwable) take its exception as a rejection}.
          *
          * @param name     The name of the step
          * @param pipeline The pipeline to run

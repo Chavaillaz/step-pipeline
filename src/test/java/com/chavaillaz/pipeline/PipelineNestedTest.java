@@ -177,6 +177,33 @@ class PipelineNestedTest {
         }
 
         @Test
+        @DisplayName("Rejects its step when this run takes the exception the nested run failed with as a rejection")
+        void rejectsFailure() {
+            IllegalArgumentException bad = new IllegalArgumentException("bad amount");
+            Pipeline<Integer, Integer> failing = Pipeline.<Integer>builder("failing")
+                    .options(options)
+                    .step("call", amount -> {
+                        throw bad;
+                    })
+                    .build();
+            Pipeline<String, Integer> intake = Pipeline.<String>builder("order-intake")
+                    .options(options.toBuilder().rejectOn(IllegalArgumentException.class).build())
+                    .map("parse", Integer::parseInt)
+                    .pipeline("validate", failing)
+                    .map("persist", amount -> amount + 1)
+                    .build();
+
+            assertThatThrownBy(() -> intake.run("4")).isSameAs(bad);
+
+            RunReport report = writer.single();
+            assertThat(report.outcome()).isEqualTo(Outcome.REJECTED);
+            assertThat(report.reason()).isEqualTo("bad amount");
+            assertThat(outcomes(report)).containsExactly(
+                    tuple("parse", SUCCEEDED), tuple("validate", REJECTED), tuple("persist", NOT_RUN));
+            assertThat(outcomes(step(report, "validate").nested())).containsExactly(tuple("call", FAILED));
+        }
+
+        @Test
         @DisplayName("Throws a checked exception of the nested run as one of its own, naming the nested step")
         void failsChecked() {
             Pipeline<Integer, Integer> failing = Pipeline.<Integer>builder("failing")

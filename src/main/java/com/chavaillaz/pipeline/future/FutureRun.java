@@ -74,7 +74,8 @@ public interface FutureRun {
     /**
      * Starts a step running another pipeline at once, whose steps the summary of this run shows within it, the nested
      * run writing no summary of its own. A rejection of the nested run rejects the step and stops this run with a
-     * {@link RejectedException}, and its failure fails the step with the exception it failed with.
+     * {@link RejectedException}. Its failure fails the step with the exception it failed with, or rejects it when the
+     * options of this run take that exception as a rejection.
      *
      * @param name     The name of the step
      * @param pipeline The pipeline to run

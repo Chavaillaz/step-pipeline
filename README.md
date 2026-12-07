@@ -303,8 +303,8 @@ WARN  order-intake [ORD-4712] rejected by validate/amount in 2.4 ms: ✔ parse 2
 
 - **The nested run gives the next steps its value**, and writes no summary of its own: its report is the `nested()`
   of the `StepResult` of its step, and a list or a table indents its steps under the step.
-- **Its rejection rejects the step** with its reasons, and stops the run. Its failure fails the step, the run then
-  failing with its exception as its own.
+- **Its rejection rejects the step** with its reasons, and stops the run. Its failure fails the step, or rejects it when
+  the outer run takes its exception as a rejection, the run then ending with that exception as its own.
 - **It runs with its own options**, such as its observers and the exceptions it takes as rejections, the summary
   being written as the options of the outer run have it.
 - **Its steps carry their path** in the field `pipeline.step` of MDC, such as `validate/amount`, along with the name
