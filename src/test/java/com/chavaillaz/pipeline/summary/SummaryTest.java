@@ -347,6 +347,25 @@ class SummaryTest {
         }
 
         @Test
+        @DisplayName("Leaves out of MDC an attribute named as a field of the run, even when the run has no such field")
+        void leavesOutRunFieldNames() {
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("attributes")
+                    .step("lookup", value -> StepContext.current()
+                            .attribute("customer", "C-42")
+                            .attribute("key", "cache-7")
+                            .attribute("step", "warmup")
+                            .attribute("reason", "cache hit")
+                            .attribute("slow", true))
+                    .build();
+
+            pipeline.run("value");
+
+            assertThat(logs.fields("com.chavaillaz.pipeline.attributes"))
+                    .containsEntry("pipeline.customer", "C-42")
+                    .doesNotContainKeys("pipeline.key", "pipeline.step", "pipeline.reason", "pipeline.slow");
+        }
+
+        @Test
         @DisplayName("Puts the attributes of the run, of the runs nested in it and of their steps in MDC")
         void putsNestedAttributes() {
             Pipeline<Integer, Integer> validation = Pipeline.<Integer>builder("order-validation")

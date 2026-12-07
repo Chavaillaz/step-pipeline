@@ -20,6 +20,12 @@ import com.chavaillaz.pipeline.observer.ObservationScope;
  */
 final class SummaryLog {
 
+    /**
+     * The names of the fields describing a run, which no attribute takes, even when the run has no value for one.
+     */
+    private static final List<String> RUN_FIELDS = List.of("name", "key", "outcome", "duration", "slow", "step",
+            "reason");
+
     private SummaryLog() {
     }
 
@@ -66,7 +72,7 @@ final class SummaryLog {
 
     /**
      * Gives the fields of the summary event: the attributes of the run and of its steps, those of the runs nested in
-     * them included, then the fields describing the run, which win over an attribute of the same name.
+     * them included, then the fields describing the run, whose names no attribute takes.
      *
      * @param report  What the run did
      * @param options The prefix of the fields, and the length kept of their values
@@ -77,6 +83,8 @@ final class SummaryLog {
         Map<String, String> fields = new LinkedHashMap<>();
         report.attributes().forEach((key, value) -> put(fields, prefix + key, value, options));
         putAttributes(fields, report.steps(), options);
+        // A run without a key, a reason or a deciding step, or not slow, has no such field: no attribute stands for it
+        RUN_FIELDS.forEach(name -> fields.remove(prefix + name));
         fields.put(prefix + "name", report.pipeline());
         String key = report.key();
         if (key != null) {

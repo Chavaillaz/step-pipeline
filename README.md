@@ -360,7 +360,7 @@ The summary event carries the fields of the run in MDC, for that event only, whi
 | `pipeline.slow`        | `true` when the run took longer than the duration given to `slowRun(...)`           |
 | `pipeline.step`        | The steps that rejected the run, or the one it failed or was cancelled at, `validate/amount` when nested |
 | `pipeline.reason`      | Why the run was rejected or failed                                                  |
-| `pipeline.<attribute>` | Each attribute the run and its steps recorded, the fields above winning over them   |
+| `pipeline.<attribute>` | Each attribute the run and its steps recorded, unless named as a field above        |
 
 MDC holds text only: the index template of the logs maps `pipeline.duration` as a number for queries such as the
 runs taking longer than a second.
