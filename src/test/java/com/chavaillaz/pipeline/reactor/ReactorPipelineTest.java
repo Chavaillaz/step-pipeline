@@ -11,11 +11,13 @@ import static com.chavaillaz.pipeline.StepOutcome.SUCCEEDED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
@@ -41,6 +43,7 @@ import reactor.util.context.Context;
 import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Note;
 import com.chavaillaz.pipeline.Outcome;
+import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.PipelineResult;
 import com.chavaillaz.pipeline.RejectedException;
@@ -425,6 +428,28 @@ class ReactorPipelineTest {
 
             StepVerifier.create(pipeline.run("c-42")).expectNext("C-42").verifyComplete();
             assertThat(step(writer.single(), "lookup").attributes()).containsEntry("customer", "c-42");
+        }
+
+        @Test
+        @DisplayName("Leaves the key of another run out of MDC, such as of one calling it from a step")
+        void leavesOtherKeyOut() {
+            AtomicReference<Map<String, String>> fields = new AtomicReference<>();
+            ReactorPipeline<String, String> lookup = ReactorPipeline.<String>builder("lookup")
+                    .options(options)
+                    .flatMap("find", value -> Mono.fromCallable(() -> {
+                        fields.set(MDC.getCopyOfContextMap());
+                        return value;
+                    }))
+                    .build();
+            Pipeline<String, String> intake = Pipeline.<String>builder("order-intake")
+                    .options(options)
+                    .key(value -> "ORD-" + value)
+                    .step("enrich", value -> lookup.run(value).block())
+                    .build();
+
+            intake.run("4");
+
+            assertThat(fields.get()).containsOnly(entry("pipeline.name", "lookup"), entry("pipeline.step", "find"));
         }
 
         @Test

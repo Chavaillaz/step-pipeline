@@ -10,11 +10,13 @@ import static com.chavaillaz.pipeline.StepOutcome.SKIPPED;
 import static com.chavaillaz.pipeline.StepOutcome.SUCCEEDED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
@@ -31,6 +33,7 @@ import org.slf4j.MDC;
 import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Note;
 import com.chavaillaz.pipeline.Outcome;
+import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.PipelineResult;
 import com.chavaillaz.pipeline.RejectedException;
@@ -288,6 +291,28 @@ class MutinyPipelineTest {
                     .containsExactly(Outcome.FAILED, Outcome.FAILED, Outcome.FAILED);
             assertThat(outcomes(writer.reports().get(0))).containsExactly(tuple("deep", FAILED));
             assertThat(outcomes(writer.reports().get(1))).containsExactly(tuple("alert", FAILED));
+        }
+
+        @Test
+        @DisplayName("Leaves the key of another run out of MDC, such as of one calling it from a step")
+        void leavesOtherKeyOut() {
+            AtomicReference<Map<String, String>> fields = new AtomicReference<>();
+            MutinyPipeline<String, String> lookup = MutinyPipeline.<String>builder("lookup")
+                    .options(options)
+                    .flatMap("find", value -> Uni.createFrom().item(() -> {
+                        fields.set(MDC.getCopyOfContextMap());
+                        return value;
+                    }))
+                    .build();
+            Pipeline<String, String> intake = Pipeline.<String>builder("order-intake")
+                    .options(options)
+                    .key(value -> "ORD-" + value)
+                    .step("enrich", value -> lookup.run(value).await().indefinitely())
+                    .build();
+
+            intake.run("4");
+
+            assertThat(fields.get()).containsOnly(entry("pipeline.name", "lookup"), entry("pipeline.step", "find"));
         }
 
         @Test

@@ -123,19 +123,21 @@ public final class RunJournal {
     }
 
     /**
-     * Gives the fields a step of this run puts in MDC: its path, the name of the outermost run, and its key once
-     * known. An asynchronous step needs them all, running outside of the scope of its run.
+     * Gives the fields a step of this run puts in MDC: its path, the name of the outermost run, and its key, a
+     * {@code null} one removing the key of another run. An asynchronous step needs them all, running outside of the
+     * scope of its run.
      *
      * @param path The path of the step
      * @return The fields, by name
      */
-    Map<String, String> stepFields(String path) {
+    Map<String, @Nullable String> stepFields(String path) {
         RunJournal root = root();
         String prefix = root.options().fieldPrefix();
-        String rootKey = root.key();
-        return rootKey != null
-                ? Map.of(prefix + "name", root.pipeline(), prefix + "step", path, prefix + "key", rootKey)
-                : Map.of(prefix + "name", root.pipeline(), prefix + "step", path);
+        Map<String, @Nullable String> fields = new LinkedHashMap<>();
+        fields.put(prefix + "name", root.pipeline());
+        fields.put(prefix + "key", root.key());
+        fields.put(prefix + "step", path);
+        return fields;
     }
 
     private RunJournal root() {
