@@ -99,6 +99,7 @@ final class ParallelGroup {
         }
         Throwable ending = failure != null ? failure : rejection;
         if (ending != null) {
+            journal.relay(ending);
             throw new Relayed(ending);
         }
         if (startable.contains(false)) {
@@ -139,7 +140,7 @@ final class ParallelGroup {
             throw journal.endedBefore(member.name());
         }
         StepRecord record = journal.startStep(member.name(), member.kind());
-        FutureTask<@Nullable Throwable> task = new FutureTask<>(() -> run(member, value, record, handoff, begin));
+        FutureTask<@Nullable Throwable> task = new FutureTask<>(() -> run(member, value, journal, record, handoff, begin));
         try {
             executor.execute(task);
         } catch (Throwable refused) {
@@ -156,8 +157,8 @@ final class ParallelGroup {
      *
      * @return The exception the step ended with, {@code null} when it succeeded
      */
-    private @Nullable Throwable run(SyncStep member, @Nullable Object value, StepRecord record, Handoff handoff,
-                                    long begin) {
+    private @Nullable Throwable run(SyncStep member, @Nullable Object value, RunJournal journal, StepRecord record,
+                                    Handoff handoff, long begin) {
         if (System.nanoTime() - begin >= timeoutNanos) {
             // Too late to start: the step fails as at the deadline, unless the thread of the run failed it already
             TimeoutException expired = expired(record);
@@ -176,8 +177,9 @@ final class ParallelGroup {
         } catch (Throwable error) {
             // A check that did not hold ended its step already: the stop it throws leaves it as it is
             record.end(error);
-            if (error instanceof InterruptedException) {
-                // Kept for the executor this thread belongs to, rather than given to the thread of the run
+            if (error instanceof InterruptedException && !journal.relayed(error)) {
+                // Kept for the executor this thread belongs to, rather than given to the thread of the run, unless the
+                // group of a run nested in the step carried it from another thread
                 Thread.currentThread().interrupt();
             }
             return error;

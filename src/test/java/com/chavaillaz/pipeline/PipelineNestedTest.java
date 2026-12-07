@@ -7,6 +7,7 @@ import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
 import static com.chavaillaz.pipeline.StepOutcome.REJECTED;
 import static com.chavaillaz.pipeline.StepOutcome.SKIPPED;
 import static com.chavaillaz.pipeline.StepOutcome.SUCCEEDED;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -18,8 +19,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
@@ -49,6 +53,31 @@ class PipelineNestedTest {
                 .step("read", amount -> {
                     throw error;
                 })
+                .build();
+    }
+
+    Pipeline<Integer, Integer> interrupted() {
+        return Pipeline.<Integer>builder("waiting")
+                .options(options)
+                .step("wait", amount -> {
+                    throw new InterruptedException("Stopped");
+                })
+                .build();
+    }
+
+    Pipeline<Integer, Integer> interruptedInGroup(Executor executor) {
+        return Pipeline.<Integer>builder("grouped")
+                .options(options)
+                .parallel(executor, group -> group
+                        .step("wait", amount -> {
+                            throw new InterruptedException("Stopped");
+                        }))
+                .build();
+    }
+
+    PipelineOptions writingInterruption(AtomicBoolean interruptedWriting) {
+        return options.toBuilder()
+                .summaryWriter(report -> interruptedWriting.set(Thread.currentThread().isInterrupted()))
                 .build();
     }
 
@@ -266,6 +295,62 @@ class PipelineNestedTest {
             assertThat(outcomes(step(report, "validate").nested())).hasSize(3);
         }
 
+        @Test
+        @DisplayName("Keeps the interruption of a nested step until the summary is written, as for a step of its own")
+        void keepsInterruption() {
+            AtomicBoolean interruptedWriting = new AtomicBoolean();
+            Pipeline<String, Integer> intake = Pipeline.<String>builder("order-intake")
+                    .options(writingInterruption(interruptedWriting))
+                    .map("parse", Integer::parseInt)
+                    .pipeline("validate", interrupted())
+                    .build();
+            try {
+                assertThatThrownBy(() -> intake.run("4"))
+                        .isInstanceOf(PipelineException.class)
+                        .hasCauseInstanceOf(InterruptedException.class);
+                assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                assertThat(interruptedWriting).isFalse();
+            } finally {
+                Thread.interrupted();
+            }
+        }
+
+        @Test
+        @DisplayName("Leaves its thread uninterrupted by a step of a group of the nested run, interrupted on its own")
+        void leavesRelayedInterruption() {
+            try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+                PipelineResult<Integer> result = intake(interruptedInGroup(executor)).evaluate("4");
+
+                assertThat(Thread.interrupted()).isFalse();
+                assertThat(result).isInstanceOfSatisfying(PipelineResult.Failed.class,
+                        failed -> assertThat(failed.error()).isInstanceOf(InterruptedException.class));
+            }
+        }
+
+        @Test
+        @DisplayName("Leaves the thread of a group step uninterrupted by a step of a group of the run nested in it")
+        void leavesGroupThreadUninterrupted() throws InterruptedException {
+            AtomicBoolean keptByStep = new AtomicBoolean();
+            CountDownLatch ended = new CountDownLatch(1);
+            Executor threadPerTask = task -> Thread.ofPlatform().start(() -> {
+                task.run();
+                keptByStep.set(Thread.currentThread().isInterrupted());
+                ended.countDown();
+            });
+            try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+                Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("outer")
+                        .options(options)
+                        .parallel(threadPerTask, group -> group.step("validate", interruptedInGroup(executor)))
+                        .build();
+
+                pipeline.evaluate(4);
+
+                assertThat(ended.await(5, SECONDS)).isTrue();
+            }
+            assertThat(keptByStep).isFalse();
+            assertThat(Thread.interrupted()).isFalse();
+        }
+
     }
 
     @Nested
@@ -382,6 +467,25 @@ class PipelineNestedTest {
             assertThat(intake.run("4")).isEqualTo(-1);
             assertThat(writer.single().outcome()).isEqualTo(Outcome.SUCCEEDED);
             assertThat(step(writer.single(), "load").outcome()).isEqualTo(FAILED);
+        }
+
+        @Test
+        @DisplayName("Leaves the interruption of a nested step to the body catching it, as for a step of its own")
+        void leavesInterruptionToBody() {
+            AtomicBoolean interruptedWriting = new AtomicBoolean();
+            Pipeline<String, Integer> intake = Pipeline.<String>builder("order-intake")
+                    .options(writingInterruption(interruptedWriting))
+                    .body((input, run) -> {
+                        try {
+                            return run.pipeline("validate", interrupted(), Integer.parseInt(input));
+                        } catch (PipelineException interruption) {
+                            return -1;
+                        }
+                    });
+
+            assertThat(intake.run("4")).isEqualTo(-1);
+            assertThat(Thread.interrupted()).isFalse();
+            assertThat(interruptedWriting).isFalse();
         }
 
         @Test

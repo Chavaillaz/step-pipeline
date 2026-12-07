@@ -114,13 +114,11 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
     private PipelineResult<O> evaluate(I input, RunJournal journal) {
         O value = null;
         Throwable error = null;
-        boolean relayed = false;
         ObservationScope scope = journal.enter();
         try {
             value = body != null ? body.process(input, new DefaultPipelineRun(journal)) : Erased.of(execute(input, journal));
         } catch (ParallelGroup.Relayed thrown) {
             error = thrown.error();
-            relayed = true;
         } catch (DefaultPipelineRun.NestedFailure thrown) {
             error = requireNonNull(thrown.getCause());
         } catch (Throwable thrown) {
@@ -133,8 +131,10 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
         }
         PipelineResult<O> result = journal.completeExceptionally(error);
         Guard.rethrowFatal(error);
-        if (error instanceof InterruptedException && !relayed) {
-            // Caught on its way out of the run, the interruption is kept for the code after it, the summary written
+        if (error instanceof InterruptedException && !journal.nested() && !journal.relayed(error)) {
+            // Caught on its way out of the run, the interruption is kept for the code after it, the summary written.
+            // A nested run leaves it to the step running it, and one a group carried from another thread is not an
+            // interruption of this thread
             Thread.currentThread().interrupt();
         }
         return result;

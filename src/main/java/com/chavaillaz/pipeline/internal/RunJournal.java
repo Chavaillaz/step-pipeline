@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.jspecify.annotations.Nullable;
 
@@ -42,6 +43,8 @@ public final class RunJournal {
     private final Map<String, @Nullable Object> attributes = new LinkedHashMap<>();
     private final List<Note> notes = new ArrayList<>();
     private final Set<Throwable> stepErrors = Collections.newSetFromMap(new IdentityHashMap<>());
+    // Kept by the outermost run for the runs nested in it: the exceptions their groups carried from other threads
+    private final List<Throwable> relayed = new CopyOnWriteArrayList<>();
     private @Nullable String key;
     private boolean rejected;
     private @Nullable PipelineResult<?> result;
@@ -193,6 +196,36 @@ public final class RunJournal {
      */
     public boolean continuesAfter(StepRecord record) {
         return record.kind() == StepKind.RULE && settings.policy() == RejectionPolicy.CONTINUE;
+    }
+
+    /**
+     * Tells whether the run is nested in a step of another run.
+     *
+     * @return {@code true} when a step of another run runs it
+     */
+    public boolean nested() {
+        return parent != null;
+    }
+
+    /**
+     * Records an exception a group carries to the thread of the run from the thread of one of its steps, so that an
+     * interruption is not taken for one of the thread of the run.
+     *
+     * @param error The exception
+     */
+    public void relay(Throwable error) {
+        root().relayed.add(error);
+    }
+
+    /**
+     * Tells whether a group of this run, or of another run within the same outermost run, carried an exception
+     * from the thread of one of its steps.
+     *
+     * @param error The exception
+     * @return {@code true} when the exception comes from another thread
+     */
+    public boolean relayed(Throwable error) {
+        return root().relayed.stream().anyMatch(relayed -> relayed == error);
     }
 
     /**
