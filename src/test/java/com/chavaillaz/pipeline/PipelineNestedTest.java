@@ -14,6 +14,7 @@ import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -273,6 +274,29 @@ class PipelineNestedTest {
                     .isInstanceOf(RejectedException.class)
                     .hasMessage("order-intake rejected by validate/amount: amount must be positive");
             assertThat(outcomes(writer.single())).containsExactly(tuple("validate", REJECTED));
+        }
+
+        @Test
+        @DisplayName("Gives the body the reasons of the nested run in the rejection it can handle")
+        void givesRejectionReasons() {
+            List<RejectedException> caught = new ArrayList<>();
+            Pipeline<String, Integer> intake = Pipeline.<String>builder("order-intake")
+                    .options(options)
+                    .body((input, run) -> {
+                        try {
+                            return run.pipeline("validate", validation, Integer.parseInt(input));
+                        } catch (RejectedException rejection) {
+                            caught.add(rejection);
+                            throw rejection;
+                        }
+                    });
+
+            intake.evaluate("-5");
+
+            assertThat(caught).singleElement().satisfies(rejection -> {
+                assertThat(rejection.reason()).isEqualTo("amount must be positive");
+                assertThat(rejection).hasMessage("amount must be positive");
+            });
         }
 
         @Test

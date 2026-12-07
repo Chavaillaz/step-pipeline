@@ -194,11 +194,11 @@ public final class StepRecord implements StepContext {
      * whatever the options of this run make of that exception.
      *
      * @param rejection How the nested run ended
-     * @return The exception stopping this run
+     * @return The exception stopping this run, with the reasons of the nested run
      */
     public RuntimeException rejectedBy(PipelineResult.Rejected<?> rejection) {
         finish(StepOutcome.REJECTED, rejection.reason(), Results.rejectionError(rejection.report()));
-        return stopRun();
+        return journal.stop(rejection.reason());
     }
 
     /**
