@@ -506,8 +506,22 @@ class FuturePipelineTest {
             assertThat(continuing.run(1)).isCompletedWithValue(true);
             assertThat(continuing.evaluate(-1).join().outcome()).isEqualTo(Outcome.REJECTED);
             assertThat(stopping.evaluate(-1).join().outcome()).isEqualTo(Outcome.REJECTED);
-            assertThat(seen.get()).hasRootCauseInstanceOf(RejectedException.class)
-                    .hasRootCauseMessage("must be positive");
+            assertThat(seen.get()).isInstanceOf(RejectedException.class).hasMessage("must be positive");
+        }
+
+        @Test
+        @DisplayName("Fails a check with the exception its condition threw, as a step does, not wrapped")
+        void failsCheckUnwrapped() {
+            IOException unreachable = new IOException("Limits unreachable");
+            AtomicReference<Throwable> seen = new AtomicReference<>();
+            FuturePipeline<Integer, Boolean> pipeline = FuturePipeline.<Integer>builder("limits")
+                    .options(options)
+                    .body((input, run) -> run.check("limit", () -> {
+                        throw unreachable;
+                    }, "over the limit").whenComplete((holds, error) -> seen.set(error)));
+
+            assertThat(failure(pipeline.run(5))).isSameAs(unreachable);
+            assertThat(seen.get()).isSameAs(unreachable);
         }
 
         @Test
