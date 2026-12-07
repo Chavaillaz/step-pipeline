@@ -223,8 +223,8 @@ public final class OpenTelemetryObserver implements PipelineObserver {
             }
             Throwable error = report.error();
             if (report.outcome() == Outcome.FAILED) {
-                // The span of the step it failed at has the exception already
-                if (error != null && (!stepSpans || report.decidingSteps().isEmpty())) {
+                // The span of a step failing with the same exception has it already, not one of a step it wraps
+                if (error != null && (!stepSpans || report.steps().stream().noneMatch(step -> step.error() == error))) {
                     span.recordException(error);
                 }
                 span.setStatus(StatusCode.ERROR, reason != null ? reason : "");

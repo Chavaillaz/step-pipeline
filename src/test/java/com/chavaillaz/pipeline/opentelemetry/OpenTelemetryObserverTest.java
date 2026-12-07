@@ -230,6 +230,30 @@ class OpenTelemetryObserverTest {
     }
 
     @Test
+    @DisplayName("Records on the span of the run an exception wrapping the one of its step, on the span of the step")
+    void marksWrappingFailure() {
+        Pipeline.<String>builder("wrapping")
+                .options(options(observer()))
+                .body((input, run) -> {
+                    try {
+                        return run.step("call", () -> {
+                            throw new IllegalStateException("Timeout");
+                        });
+                    } catch (IllegalStateException error) {
+                        throw new IllegalArgumentException("Call failed", error);
+                    }
+                })
+                .evaluate("value");
+
+        assertThat(span("call").getEvents()).singleElement()
+                .extracting(event -> event.getAttributes().get(stringKey("exception.type")))
+                .isEqualTo(IllegalStateException.class.getName());
+        assertThat(span("wrapping").getEvents()).singleElement()
+                .extracting(event -> event.getAttributes().get(stringKey("exception.type")))
+                .isEqualTo(IllegalArgumentException.class.getName());
+    }
+
+    @Test
     @DisplayName("Records the steps as events of the span of the run when they have no span of their own")
     void recordsEvents() {
         OpenTelemetryObserver events = OpenTelemetryObserver.builder(OTEL.getOpenTelemetry())
