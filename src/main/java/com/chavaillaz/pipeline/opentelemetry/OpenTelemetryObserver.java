@@ -11,6 +11,7 @@ import java.util.Map;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.api.common.AttributesBuilder;
 import io.opentelemetry.api.metrics.DoubleHistogram;
 import io.opentelemetry.api.metrics.Meter;
 import io.opentelemetry.api.trace.Span;
@@ -43,7 +44,7 @@ import com.chavaillaz.pipeline.observer.StepStart;
  * </ul>
  * A failure records its exception and sets the status of the span to error. A rejection, an expected outcome, adds
  * the event {@code pipeline.rejected} with its reason, and leaves the status unset, so that the error rate of the
- * traces does not count it. The attributes the steps record are added to their spans.
+ * traces does not count it. The attributes the steps record are added to their spans, or to their events.
  * <p>
  * In an asynchronous pipeline, the span of a step is current while its function is called and its publisher
  * subscribed, not in the operators after it. A Reactor pipeline also writes it into the context of the subscription,
@@ -146,23 +147,28 @@ public final class OpenTelemetryObserver implements PipelineObserver {
         return scope::close;
     }
 
-    private static void setAttributes(Span span, Map<String, @Nullable Object> attributes) {
-        attributes.forEach((key, value) -> setAttribute(span, key, value));
+    /**
+     * Gives the values a run or a step recorded as attributes, a number or a boolean keeping its type.
+     */
+    private static Attributes attributes(Map<String, @Nullable Object> values) {
+        AttributesBuilder attributes = Attributes.builder();
+        values.forEach((key, value) -> put(attributes, key, value));
+        return attributes.build();
     }
 
-    private static void setAttribute(Span span, String key, @Nullable Object value) {
+    private static void put(AttributesBuilder attributes, String key, @Nullable Object value) {
         switch (value) {
             case null -> {
-                // Nothing to add, a span having no null attribute
+                // Nothing to add, an attribute having no null value
             }
-            case Boolean bool -> span.setAttribute(key, bool);
-            case Long number -> span.setAttribute(key, number);
-            case Integer number -> span.setAttribute(key, number.longValue());
-            case Short number -> span.setAttribute(key, number.longValue());
-            case Byte number -> span.setAttribute(key, number.longValue());
-            case Double number -> span.setAttribute(key, number);
-            case Float number -> span.setAttribute(key, number.doubleValue());
-            default -> span.setAttribute(key, text(value));
+            case Boolean bool -> attributes.put(key, bool);
+            case Long number -> attributes.put(key, number);
+            case Integer number -> attributes.put(key, number.longValue());
+            case Short number -> attributes.put(key, number.longValue());
+            case Byte number -> attributes.put(key, number.longValue());
+            case Double number -> attributes.put(key, number);
+            case Float number -> attributes.put(key, number.doubleValue());
+            default -> attributes.put(key, text(value));
         }
     }
 
@@ -216,7 +222,7 @@ public final class OpenTelemetryObserver implements PipelineObserver {
             }
             String outcome = lowercase(report.outcome());
             span.setAttribute(PIPELINE_OUTCOME, outcome);
-            setAttributes(span, report.attributes());
+            span.setAllAttributes(attributes(report.attributes()));
             String reason = report.reason();
             if (reason != null) {
                 span.setAttribute(PIPELINE_REASON, reason);
@@ -275,7 +281,7 @@ public final class OpenTelemetryObserver implements PipelineObserver {
         @Override
         public void end(StepResult result) {
             span.setAttribute(PIPELINE_OUTCOME, lowercase(result.outcome()));
-            setAttributes(span, result.attributes());
+            span.setAllAttributes(attributes(result.attributes()));
             String reason = result.reason();
             Throwable error = result.error();
             if (result.outcome() == StepOutcome.FAILED) {
@@ -312,12 +318,15 @@ public final class OpenTelemetryObserver implements PipelineObserver {
 
         @Override
         public void end(StepResult result) {
+            AttributesBuilder attributes = Attributes.builder()
+                    .put(PIPELINE_STEP, name)
+                    .put(PIPELINE_OUTCOME, lowercase(result.outcome()));
             String reason = result.reason();
-            Attributes attributes = reason != null
-                    ? Attributes.of(PIPELINE_STEP, name, PIPELINE_OUTCOME, lowercase(result.outcome()),
-                    PIPELINE_REASON, reason)
-                    : Attributes.of(PIPELINE_STEP, name, PIPELINE_OUTCOME, lowercase(result.outcome()));
-            run.span.addEvent(name, attributes);
+            if (reason != null) {
+                attributes.put(PIPELINE_REASON, reason);
+            }
+            // The values the step recorded, which a span of its own would carry
+            run.span.addEvent(name, attributes.putAll(attributes(result.attributes())).build());
             run.recordStep(name, result);
         }
 

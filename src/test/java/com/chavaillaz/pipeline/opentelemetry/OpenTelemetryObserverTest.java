@@ -275,6 +275,27 @@ class OpenTelemetryObserverTest {
     }
 
     @Test
+    @DisplayName("Gives the event of a step the attributes it recorded, as its span would carry them")
+    void recordsEventAttributes() {
+        OpenTelemetryObserver events = OpenTelemetryObserver.builder(OTEL.getOpenTelemetry())
+                .stepSpans(false)
+                .build();
+        Pipeline.<String>builder("events")
+                .options(options(events))
+                .step("parse", value -> StepContext.current().attribute("length", value.length())
+                        .attribute("valid", true)
+                        .attribute("source", new StringBuilder("queue")))
+                .build()
+                .evaluate("42");
+
+        EventData parse = span("events").getEvents().getFirst();
+        assertThat(parse.getAttributes().get(stringKey("pipeline.step"))).isEqualTo("parse");
+        assertThat(parse.getAttributes().get(longKey("length"))).isEqualTo(2L);
+        assertThat(parse.getAttributes().get(booleanKey("valid"))).isTrue();
+        assertThat(parse.getAttributes().get(stringKey("source"))).isEqualTo("queue");
+    }
+
+    @Test
     @DisplayName("Records the durations of the runs and of the steps by name and outcome")
     void recordsDurations() {
         ManualTicker ticker = new ManualTicker();

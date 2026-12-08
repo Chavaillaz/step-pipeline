@@ -549,8 +549,8 @@ of the one of its run, both named after what they run:
   `pipeline.step` and `pipeline.outcome`, give the rejection rate of each rule and the time each step takes on
   dashboards, rather than counting lines of logs.
 - `OpenTelemetryObserver.builder(openTelemetry).stepSpans(false)` records the steps as events of the span of their
-  run, when the volume of the traces matters as much as the one of the logs, and `metrics(false)` leaves the
-  histograms out.
+  run, with their attributes, when the volume of the traces matters as much as the one of the logs, and
+  `metrics(false)` leaves the histograms out.
 - A synchronous step is current while it runs, so that the instrumentation of the calls it makes gives them spans
   children of its own. In a Reactor pipeline, the span of a step is written into the context of its subscription for
   the [Reactor instrumentation](https://github.com/open-telemetry/opentelemetry-java-instrumentation/tree/main/instrumentation/reactor)
