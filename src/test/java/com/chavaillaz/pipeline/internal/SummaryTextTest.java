@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeoutException;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -140,6 +141,22 @@ class SummaryTextTest {
 
         assertThat(SummaryText.render(report, PipelineOptions.defaults()))
                 .isEqualTo("intake rejected by screen in 1.0 ms: ✘ screen 1.0 ms (blocked customer) [✔ lookup 1.0 ms]");
+    }
+
+    @Test
+    @DisplayName("Gives its own reason to a step whose nested run was cancelled, such as at the deadline of its group")
+    void nestsCancelledRun() {
+        RunReport checks = new RunReport("checks", null, Outcome.CANCELLED, Duration.ofMillis(10),
+                List.of(step("a", SUCCEEDED, 1), step("slow", CANCELLED, 9)), Map.of(), List.of(), null, null);
+        TimeoutException error = new TimeoutException("The step x did not end within 10 ms");
+        StepResult late = new StepResult("x", FAILED, Duration.ofMillis(12), Results.describe(error), error,
+                Map.of(), List.of(), checks);
+        RunReport report = new RunReport("outer", null, Outcome.FAILED, Duration.ofMillis(13),
+                List.of(late, step("y", SUCCEEDED, 1)), Map.of(), List.of(), late.reason(), error);
+
+        assertThat(SummaryText.render(report, PipelineOptions.defaults()))
+                .isEqualTo("outer failed at x/slow in 13 ms: ⚠ x 12 ms (TimeoutException: The step x did not end "
+                        + "within 10 ms) [✔ a 1.0 ms, ⊘ slow 9.0 ms], ✔ y 1.0 ms");
     }
 
     @Test

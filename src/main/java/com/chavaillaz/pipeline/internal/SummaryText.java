@@ -165,8 +165,11 @@ public final class SummaryText {
         if (nested == null) {
             return details(step.reason(), step.attributes(), step.notes(), showNotes, options);
         }
-        // The steps of the nested run show their reasons, and the step the reason none of them shows
-        String reason = nested.decidingSteps().isEmpty() ? step.reason() : ownReason(nested);
+        // The steps of the nested run show their reasons, and the step the reason none of them shows. A step whose
+        // nested run was cancelled, such as at the deadline of its group, ended for a reason of its own
+        String reason = nested.decidingSteps().isEmpty() || nested.outcome() == Outcome.CANCELLED
+                ? step.reason()
+                : ownReason(nested);
         Map<String, @Nullable Object> attributes = new LinkedHashMap<>(step.attributes());
         attributes.putAll(nested.attributes());
         List<Note> notes = new ArrayList<>(step.notes());
