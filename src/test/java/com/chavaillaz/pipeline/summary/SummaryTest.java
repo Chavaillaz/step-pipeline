@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.logging.log4j.Level;
@@ -26,6 +27,7 @@ import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.RejectedException;
 import com.chavaillaz.pipeline.RejectionPolicy;
+import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepContext;
 import com.chavaillaz.pipeline.reactor.ReactorPipeline;
 
@@ -646,6 +648,21 @@ class SummaryTest {
             assertThat(warning.getMessage().getFormattedMessage())
                     .isEqualTo("Could not write the summary of a run of broken");
             assertThat(warning.getThrown()).hasMessage("Writer down");
+        }
+
+        @Test
+        @DisplayName("Logs the summary as written, braces and backslashes included")
+        void logsAsWritten() {
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("braces")
+                    .step("read", value -> StepContext.current().attribute("payload", Map.of()))
+                    .check("match", value -> false, "must match \\{}")
+                    .build();
+
+            RunReport report = pipeline.evaluate("value").report();
+
+            assertThat(logs.message("com.chavaillaz.pipeline.braces"))
+                    .isEqualTo(report.summary(PipelineOptions.defaults()))
+                    .contains("payload={}", "must match \\{}");
         }
 
     }

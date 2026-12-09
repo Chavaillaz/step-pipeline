@@ -50,7 +50,8 @@ final class SummaryLog {
                 // The stack trace goes in the same event, a rejection carrying none
                 event = event.setCause(error);
             }
-            event.log(message);
+            // An argument rather than the pattern, whose {} the backend would take for a placeholder
+            event.log("{}", message);
         } finally {
             fields.close();
         }
