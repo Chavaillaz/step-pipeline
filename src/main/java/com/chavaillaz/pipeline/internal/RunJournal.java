@@ -257,8 +257,25 @@ public final class RunJournal {
      * @param name The name of the step
      * @param kind What it does
      * @return The record of the step
+     * @throws CancellationException If the run ended, such as cancelled from another thread since the step checked it
      */
     public synchronized StepRecord startStep(String name, StepKind kind) {
+        if (result != null) {
+            // Under the lock that ends the run, which may have ended since the step checked it
+            throw endedBefore(name);
+        }
+        return startStepAnyway(name, kind);
+    }
+
+    /**
+     * Starts a step, timed from now, even once the run ended, such as one a reactive body subscribes to compensate
+     * its cancellation: the step then runs, missing from the report built already.
+     *
+     * @param name The name of the step
+     * @param kind What it does
+     * @return The record of the step
+     */
+    public synchronized StepRecord startStepAnyway(String name, StepKind kind) {
         StepRecord record = new StepRecord(this, name, kind, steps.size());
         steps.add(record);
         return record;

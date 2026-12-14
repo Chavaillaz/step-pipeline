@@ -26,8 +26,9 @@ final class MutinySteps {
     }
 
     /**
-     * Records a step at each subscription: started then, and ended by its first terminal event. The step is current
-     * while its publisher is built and subscribed, not for the events the publisher emits.
+     * Records a step of a body at each subscription: started then, and ended by its first terminal event. The step is
+     * current while its publisher is built and subscribed, not for the events the publisher emits. It starts even
+     * once its run ended, such as to compensate its cancellation, missing from the summary then.
      *
      * @param journal The journal of the run
      * @param name    The name of the step
@@ -38,12 +39,33 @@ final class MutinySteps {
      */
     static <T extends @Nullable Object> Uni<T> record(RunJournal journal, String name, StepKind kind,
                                                       Factory<T> factory) {
+        return record(journal, name, kind, false, factory);
+    }
+
+    /**
+     * Records a declared step, as a step of a body is, unless its run ended: only an item still on its way when the
+     * run was cancelled reaches the step then, which fails with a CancellationException.
+     *
+     * @param journal The journal of the run
+     * @param name    The name of the step
+     * @param kind    What the step does
+     * @param factory The function building the publisher of the step
+     * @param <T>     The type of the item of the step
+     * @return The publisher of the step
+     */
+    static <T extends @Nullable Object> Uni<T> recordDeclared(RunJournal journal, String name, StepKind kind,
+                                                              Factory<T> factory) {
+        return record(journal, name, kind, true, factory);
+    }
+
+    private static <T extends @Nullable Object> Uni<T> record(RunJournal journal, String name, StepKind kind,
+                                                              boolean declared, Factory<T> factory) {
         return Uni.createFrom().deferred(() -> {
             if (!journal.mayStart(kind)) {
                 journal.notRun(name);
                 return Uni.createFrom().failure(journal.stop(null));
             }
-            StepRecord record = journal.startStep(name, kind);
+            StepRecord record = declared ? journal.startStep(name, kind) : journal.startStepAnyway(name, kind);
             Uni<T> built;
             ObservationScope scope = record.enter();
             try {

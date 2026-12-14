@@ -190,7 +190,7 @@ public final class ReactorPipeline<I, O> {
                     return Mono.just(value);
                 }
             }
-            Mono<Object> recorded = ReactorSteps.record(journal, step.name(), step.kind(),
+            Mono<Object> recorded = ReactorSteps.recordDeclared(journal, step.name(), step.kind(),
                     record -> step.action().apply(value, record));
             return step.kind() == StepKind.TRANSFORM ? recorded : recorded.thenReturn(value);
         });

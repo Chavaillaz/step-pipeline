@@ -185,7 +185,7 @@ public final class MutinyPipeline<I extends @Nullable Object, O extends @Nullabl
                     return Uni.createFrom().item(value);
                 }
             }
-            Uni<@Nullable Object> recorded = MutinySteps.record(journal, step.name(), step.kind(),
+            Uni<@Nullable Object> recorded = MutinySteps.recordDeclared(journal, step.name(), step.kind(),
                     record -> step.action().apply(value, record));
             return step.kind() == StepKind.TRANSFORM ? recorded : recorded.replaceWith(value);
         });

@@ -28,9 +28,10 @@ final class ReactorSteps {
     }
 
     /**
-     * Records a step at each subscription: started then, and ended by its first terminal signal. The step is current
-     * while its publisher is built, subscribed and requested, not for the signals the publisher emits, and its
-     * observers write their entries into the context it subscribes with.
+     * Records a step of a body at each subscription: started then, and ended by its first terminal signal. The step is
+     * current while its publisher is built, subscribed and requested, not for the signals the publisher emits, and
+     * its observers write their entries into the context it subscribes with. It starts even once its run ended, such
+     * as to compensate its cancellation, missing from the summary then.
      *
      * @param journal The journal of the run
      * @param name    The name of the step
@@ -40,12 +41,32 @@ final class ReactorSteps {
      * @return The publisher of the step
      */
     static <T> Mono<T> record(RunJournal journal, String name, StepKind kind, Factory<T> factory) {
+        return record(journal, name, kind, false, factory);
+    }
+
+    /**
+     * Records a declared step, as a step of a body is, unless its run ended: only a value still on its way when the
+     * run was cancelled reaches the step then, which fails with a CancellationException.
+     *
+     * @param journal The journal of the run
+     * @param name    The name of the step
+     * @param kind    What the step does
+     * @param factory The function building the publisher of the step
+     * @param <T>     The type of the value of the step
+     * @return The publisher of the step
+     */
+    static <T> Mono<T> recordDeclared(RunJournal journal, String name, StepKind kind, Factory<T> factory) {
+        return record(journal, name, kind, true, factory);
+    }
+
+    private static <T> Mono<T> record(RunJournal journal, String name, StepKind kind, boolean declared,
+                                      Factory<T> factory) {
         return Mono.defer(() -> {
             if (!journal.mayStart(kind)) {
                 journal.notRun(name);
                 return Mono.error(journal.stop(null));
             }
-            StepRecord record = journal.startStep(name, kind);
+            StepRecord record = declared ? journal.startStep(name, kind) : journal.startStepAnyway(name, kind);
             Mono<T> built;
             ObservationScope scope = record.enter();
             try {

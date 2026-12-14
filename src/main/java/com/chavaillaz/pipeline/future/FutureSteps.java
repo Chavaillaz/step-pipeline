@@ -3,6 +3,7 @@ package com.chavaillaz.pipeline.future;
 import static java.util.Objects.requireNonNull;
 import static java.util.concurrent.CompletableFuture.failedFuture;
 
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
@@ -43,7 +44,13 @@ final class FutureSteps {
             journal.notRun(name);
             return failedFuture(journal.stop(null));
         }
-        StepRecord record = journal.startStep(name, kind);
+        StepRecord record;
+        try {
+            record = journal.startStep(name, kind);
+        } catch (CancellationException ended) {
+            // The run ended since it was checked, such as cancelled from another thread: the step is cancelled
+            return failedFuture(ended);
+        }
         CompletionStage<? extends T> stage;
         ObservationScope scope = record.enter();
         try {
