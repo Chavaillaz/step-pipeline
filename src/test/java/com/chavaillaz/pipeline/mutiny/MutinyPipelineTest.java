@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
@@ -162,6 +163,38 @@ class MutinyPipelineTest {
             RunReport report = writer.single();
             assertThat(report.outcome()).isEqualTo(Outcome.CANCELLED);
             assertThat(outcomes(report)).containsExactly(tuple("wait", CANCELLED));
+        }
+
+        @Test
+        @DisplayName("Starts no step once its run is cancelled, nor tests its condition, the step before ending late")
+        void cancelsRun() {
+            CompletableFuture<String> lookup = new CompletableFuture<>();
+            AtomicBoolean persisted = new AtomicBoolean();
+            AtomicBoolean tested = new AtomicBoolean();
+            MutinyPipeline<String, String> pipeline = MutinyPipeline.<String>builder("slow")
+                    .options(options.toBuilder().summaryWriter(report -> {
+                        writer.write(report);
+                        // Ends the step as its run is cancelled, as an item on its way from another thread does
+                        lookup.complete("found");
+                    }).build())
+                    .flatMap("lookup", value -> Uni.createFrom().completionStage(lookup))
+                    .step("persist", value -> Uni.createFrom().item(() -> {
+                        persisted.set(true);
+                        return "persisted";
+                    }))
+                    .when(value -> {
+                        tested.set(true);
+                        return true;
+                    })
+                    .build();
+
+            subscribe(pipeline.evaluate("value")).awaitSubscription().cancel();
+
+            assertThat(persisted).isFalse();
+            assertThat(tested).isFalse();
+            RunReport report = writer.single();
+            assertThat(report.outcome()).isEqualTo(Outcome.CANCELLED);
+            assertThat(outcomes(report)).containsExactly(tuple("lookup", CANCELLED), tuple("persist", NOT_RUN));
         }
 
         @Test
@@ -345,6 +378,23 @@ class MutinyPipelineTest {
             assertThat(report.outcome()).isEqualTo(Outcome.SUCCEEDED);
             assertThat(outcomes(report)).containsExactly(tuple("slow", CANCELLED), tuple("fast", SUCCEEDED));
             assertThat(step(report, "slow").duration()).isZero();
+        }
+
+        @Test
+        @DisplayName("Runs a compensation subscribed once its run is cancelled, missing from the summary")
+        void runsCompensation() {
+            AtomicBoolean released = new AtomicBoolean();
+            MutinyPipeline<String, String> pipeline = MutinyPipeline.<String>builder("reservation")
+                    .options(options)
+                    .body((input, run) -> Uni.createFrom().<String>nothing().plug(run.step("reserve"))
+                            .onCancellation().invoke(() -> Uni.createFrom().item(() -> released.getAndSet(true))
+                                    .plug(run.step("release"))
+                                    .subscribe().with(item -> { })));
+
+            subscribe(pipeline.run("value")).awaitSubscription().cancel();
+
+            assertThat(released).isTrue();
+            assertThat(outcomes(writer.single())).containsExactly(tuple("reserve", CANCELLED));
         }
 
         @Test

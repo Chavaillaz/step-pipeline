@@ -438,7 +438,8 @@ receiver.receive()
 - A step is timed from its subscription until it completes, fails or is cancelled. A retry subscribing to it again
   records it again.
 - A run cancelled while running, such as by a `timeout` downstream or a shutdown, still writes its summary, the run
-  and the step running being cancelled.
+  and the step running being cancelled. No declared step starts then, even one reached by a value still on its way. A
+  step a body subscribes then, such as one compensating the cancellation, still runs, missing from the summary.
 - A step producing the value of the next ones fails when it completes empty, or produces `null`, the next steps
   having no value to be given. A body completing empty, as a `Mono<Void>` does, succeeds without value.
 - The run and the observations of its steps travel in the context of the subscription, never in a thread-local

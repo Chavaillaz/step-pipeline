@@ -347,6 +347,35 @@ class ReactorPipelineTest {
         }
 
         @Test
+        @DisplayName("Starts no step once its run is cancelled, nor tests its condition, the step before ending late")
+        void cancelsRun() {
+            CompletableFuture<String> lookup = new CompletableFuture<>();
+            AtomicBoolean persisted = new AtomicBoolean();
+            AtomicBoolean tested = new AtomicBoolean();
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("slow")
+                    .options(options.toBuilder().summaryWriter(report -> {
+                        writer.write(report);
+                        // Ends the step as its run is cancelled, as a value on its way from another thread does
+                        lookup.complete("found");
+                    }).build())
+                    .flatMap("lookup", value -> Mono.fromFuture(lookup))
+                    .step("persist", value -> Mono.fromRunnable(() -> persisted.set(true)))
+                    .when(value -> {
+                        tested.set(true);
+                        return true;
+                    })
+                    .build();
+
+            pipeline.evaluate("value").subscribe().dispose();
+
+            assertThat(persisted).isFalse();
+            assertThat(tested).isFalse();
+            RunReport report = writer.single();
+            assertThat(report.outcome()).isEqualTo(Outcome.CANCELLED);
+            assertThat(outcomes(report)).containsExactly(tuple("lookup", CANCELLED), tuple("persist", NOT_RUN));
+        }
+
+        @Test
         @DisplayName("Runs the rules following a rejection when the pipeline continues after one")
         void continuesRules() {
             ReactorPipeline<Integer, Integer> pipeline = ReactorPipeline.<Integer>builder("rules")
@@ -701,6 +730,23 @@ class ReactorPipelineTest {
             assertThat(report.outcome()).isEqualTo(Outcome.SUCCEEDED);
             assertThat(outcomes(report)).containsExactly(tuple("slow", CANCELLED), tuple("fast", SUCCEEDED));
             assertThat(step(report, "slow").duration()).isZero();
+        }
+
+        @Test
+        @DisplayName("Runs a compensation subscribed once its run is cancelled, missing from the summary")
+        void runsCompensation() {
+            AtomicBoolean released = new AtomicBoolean();
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("reservation")
+                    .options(options)
+                    .body((input, run) -> Mono.<String>never().transform(run.step("reserve"))
+                            .doOnCancel(() -> Mono.fromRunnable(() -> released.set(true))
+                                    .transform(run.step("release"))
+                                    .subscribe()));
+
+            pipeline.run("value").subscribe().dispose();
+
+            assertThat(released).isTrue();
+            assertThat(outcomes(writer.single())).containsExactly(tuple("reserve", CANCELLED));
         }
 
         @Test

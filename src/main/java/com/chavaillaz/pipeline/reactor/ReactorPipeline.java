@@ -168,6 +168,10 @@ public final class ReactorPipeline<I, O> {
 
     private static Mono<Object> execute(ReactorStep step, Object value, RunJournal journal) {
         return Mono.defer(() -> {
+            if (journal.ended()) {
+                // Cancelled as the step before ended: the steps left do not start, nor are their conditions tested
+                return Mono.error(journal.endedBefore(step.name()));
+            }
             StepPredicate<Object> condition = step.condition();
             if (condition != null && journal.mayStart(step.kind())) {
                 boolean applies;

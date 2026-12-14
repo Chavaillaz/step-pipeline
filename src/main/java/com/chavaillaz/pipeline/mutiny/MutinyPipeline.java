@@ -164,6 +164,10 @@ public final class MutinyPipeline<I extends @Nullable Object, O extends @Nullabl
 
     private static Uni<@Nullable Object> execute(MutinyStep step, @Nullable Object value, RunJournal journal) {
         return Uni.createFrom().deferred(() -> {
+            if (journal.ended()) {
+                // Cancelled as the step before ended: the steps left do not start, nor are their conditions tested
+                return Uni.createFrom().failure(journal.endedBefore(step.name()));
+            }
             StepPredicate<Object> condition = step.condition();
             if (condition != null && journal.mayStart(step.kind())) {
                 boolean applies;
