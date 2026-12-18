@@ -171,9 +171,10 @@ switch (intake.evaluate(message)) {
 }
 ```
 
-Every result carries the `RunReport` of the run: its outcome, its duration, and each step with its outcome,
-duration, reason, attributes and notes, which tests can assert on. `report.step(path)` finds a step by its path, as
-the summary names it, such as `validate/amount` for a step of a nested run.
+`orElseThrow()` gives the value of a result that succeeded, or throws as `run` does otherwise. Every result carries
+the `RunReport` of the run: its outcome, its duration, and each step with its outcome, duration, reason, attributes
+and notes, which tests can assert on. `report.step(path)` finds a step by its path, as the summary names it, such as
+`validate/amount` for a step of a nested run, and `decidingSteps()` gives the steps that decided how the run ended.
 
 ### Rejections
 
@@ -398,6 +399,8 @@ WARN  order-validation rejected by iban in 9.0 ms
 line up. A table lines up its columns by counting characters: a step name holding wide ones, such as Chinese
 characters, shifts the columns of its line.
 
+`options.toBuilder()` starts new options from shared ones, such as for a pipeline whose summaries take other levels.
+
 A `SummaryWriter` given to `summaryWriter(...)` replaces the summary logged, such as to send the `RunReport` of each
 run elsewhere, `summary(options)` giving its text as laid out by the options given:
 
@@ -590,6 +593,8 @@ PipelineOptions options = PipelineOptions.builder()
   `pipeline.step` and `pipeline.outcome`, the key and the attributes being high cardinality ones.
 - A failure is the error of its observation, and a rejection the event `rejected`, which the meter handler counts as
   `pipeline.step.rejected`.
+- `MicrometerObserver.builder(observationRegistry).stepObservations(false)` observes the runs only, leaving out the
+  observation of each step.
 - In a Reactor pipeline, the observation of a step is written into the context of its subscription, where the
   automatic context propagation of Reactor (`Hooks.enableAutomaticContextPropagation()`, which Spring Boot turns on
   with `spring.reactor.context-propagation=auto`) makes it current for the calls of the step.
