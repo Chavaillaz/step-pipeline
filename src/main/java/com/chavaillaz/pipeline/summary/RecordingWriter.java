@@ -21,6 +21,7 @@ public final class RecordingWriter implements SummaryWriter {
      * Creates a writer that kept no report yet.
      */
     public RecordingWriter() {
+        // Nothing to set up: the list of reports starts empty
     }
 
     @Override

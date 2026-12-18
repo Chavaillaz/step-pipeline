@@ -13,6 +13,8 @@ import com.chavaillaz.pipeline.observer.ObservationScope;
  */
 final class Mdc {
 
+    private static final String RESTORE = "restore MDC";
+
     private Mdc() {
     }
 
@@ -55,15 +57,15 @@ final class Mdc {
         try {
             MDC.setContextMap(entries);
         } catch (RuntimeException error) {
-            Guard.run("restore MDC", () -> MDC.setContextMap(previous));
+            Guard.run(RESTORE, () -> MDC.setContextMap(previous));
             Guard.warn("put the fields of the run in MDC", error);
             return ObservationScope.noop();
         }
-        return () -> Guard.run("restore MDC", () -> MDC.setContextMap(previous));
+        return () -> Guard.run(RESTORE, () -> MDC.setContextMap(previous));
     }
 
     private static void restore(Map<String, @Nullable String> previous) {
-        Guard.run("restore MDC", () -> previous.forEach((key, value) -> {
+        Guard.run(RESTORE, () -> previous.forEach((key, value) -> {
             if (value == null) {
                 MDC.remove(key);
             } else {
