@@ -203,11 +203,13 @@ Pipeline<Order, Order> validation = Pipeline.<Order>builder("order-validation")
 With `CONTINUE`, the rules following a rejection still run, and the run ends at the first step after them that is
 not a rule: a step changing the value or acting on it never runs on an input a rule refused. In a body, a check
 returns `false` and a rule records its rejection rather than throwing it, while a step called after a rejection
-throws one.
+throws one. A rule calling such a step is rejected with the reason `rejected`, and the step is shown as not run.
 
 ```text
 WARN  order-validation rejected by amount, currency in 0.3 ms: ✘ amount 0.1 ms (amount must be positive), ✘ currency 0.1 ms (unknown currency), ✔ country 0.1 ms
 ```
+
+Whatever the policy, a body catching the rejection of a step goes on, but the run still ends rejected by that step.
 
 ### What a step says
 
@@ -224,7 +226,8 @@ A step says more than whether it worked through the context of the step running,
 ```
 
 - **Attributes** are shown next to the step in the summary, written as fields of the summary event, and added to the
-  span of the step.
+  span of the step. A `null` value is written `null`, and left out of spans and observations. On spans, an attribute
+  named like a value of the library, such as `pipeline.outcome`, overrides it.
 - **Notes** are the breadcrumbs a step would otherwise log for troubleshooting: kept with the step, they are only
   formatted and shown in the summary of a run that did not succeed, at no cost when it succeeds. An exception given
   last, as to a log line, is described after the message: `cache unavailable: IOException: Connection refused`.
@@ -268,7 +271,8 @@ INFO  checkout [ORD-4711] succeeded in 316 ms: ✔ parse 2.0 ms, ✔ stock 120 m
   order, or else stops as the rejection policy has it, reporting every rejection of the group. A step runs whatever
   the others give, so a check guarding an action goes before the group rather than in it.
 - **`when(...)`** conditions the step before it in a group, and the whole group after `parallel(...)`, verified on the
-  thread of the run before the steps start.
+  thread of the run before the steps start. The condition of the group is tested for each of its steps, once the
+  condition of the step holds.
 - **Interrupted while it waits**, the thread of the run cancels the steps still running, interrupting them, and the
   run fails with the `InterruptedException`.
 - **`parallel(executor, timeout, group)` gives the group a deadline**: the steps still running when it passes fail with
@@ -320,7 +324,8 @@ Declared through `step(name, pipeline)`, the nested run leaves the value unchang
 A body runs one through `run.pipeline(name, pipeline, input)`, and a group of parallel steps through
 `step(name, pipeline)`. Reactor, Mutiny and `CompletableFuture` pipelines nest one of their own kind through
 `pipeline(name, pipeline)`, `step(name, pipeline)` and `run.pipeline(name, pipeline, input)` as well, the nested run
-being cancelled with its step.
+being cancelled with its step. Calling `run` or `evaluate` of another pipeline within a step does not nest it: that
+run writes a summary of its own.
 
 ### The summary
 
@@ -336,10 +341,12 @@ java.net.SocketTimeoutException: Read timed out
 
 - **The level follows the outcome**: `INFO` when the run succeeded, `WARN` when it was rejected or cancelled,
   `ERROR` when it failed. A failure carries its exception, whose stack trace lands in the same event, while a
-  rejection carries none.
+  rejection carries none. A body failing with an exception that wraps the one of a step fails at that step: the
+  summary shows the exception of the step, while `pipeline.reason` and the stack trace show the wrapping one.
 - **A slow run**, taking longer than the duration given to `slowRun(...)` of the options, says so after its duration,
   and is logged at least at the level given with it, so that a run succeeding in 3 s rather than 50 ms is noticed
-  without a dashboard: `order-intake [ORD-4714] succeeded in 3.12 s, slower than 1.00 s: ...`.
+  without a dashboard: `order-intake [ORD-4714] succeeded in 3.12 s, slower than 1.00 s: ...`. Durations are
+  rounded, so a run just longer than the duration given may read `succeeded in 1.00 s, slower than 1.00 s`.
 - **The logger** is `com.chavaillaz.pipeline.` followed by the name of the pipeline, so that each pipeline can be
   tuned in the configuration of the logging, or the one given to `logger(...)` of the builder.
 - **A value spanning lines**, such as the message of some exceptions, or a key or a step named after the input, is
@@ -388,7 +395,8 @@ WARN  order-validation rejected by iban in 9.0 ms
 
 `SummaryFormat.LIST` writes each step on a line of its own without columns, such as
 `✘ iban <0.1 ms (checksum mismatch)`, which reads the same in a proportional font, where those of a table no longer
-line up.
+line up. A table lines up its columns by counting characters: a step name holding wide ones, such as Chinese
+characters, shifts the columns of its line.
 
 A `SummaryWriter` given to `summaryWriter(...)` replaces the summary logged, such as to send the `RunReport` of each
 run elsewhere, `summary(options)` giving its text as laid out by the options given:
@@ -440,6 +448,10 @@ receiver.receive()
 - A run cancelled while running, such as by a `timeout` downstream or a shutdown, still writes its summary, the run
   and the step running being cancelled. No declared step starts then, even one reached by a value still on its way. A
   step a body subscribes then, such as one compensating the cancellation, still runs, missing from the summary.
+- A cancellation racing the end of the run can find its result on the way, which Reactor drops: a value through the
+  hook `onNextDropped`, logged at `DEBUG` by default, and an error of `run`, such as the `CancellationException` of a
+  cancelled run, through `onErrorDropped`, logged at `ERROR` by default as `Operator called default onErrorDropped`.
+  The summary is written all the same.
 - A step producing the value of the next ones fails when it completes empty, or produces `null`, the next steps
   having no value to be given. A body completing empty, as a `Mono<Void>` does, succeeds without value.
 - The run and the observations of its steps travel in the context of the subscription, never in a thread-local
@@ -477,6 +489,11 @@ Uni<Void> onOrder(OrderMessage message) {
 
 A `Uni` emits an item even when it is `null`, as a `Uni<Void>` does: a step producing the value of the next ones gives
 them `null`, where an empty `Mono` fails its step in a `ReactorPipeline`.
+
+A cancellation racing the end of a step can leave Mutiny an exception it can no longer pass on, such as the failure of
+that step, or the refusal of the next one to start. Mutiny prints it to the standard error, under
+`Mutiny had to drop the following exception`, unless `Infrastructure.setDroppedExceptionHandler(...)` sets a handler.
+The summary is written all the same.
 
 ### CompletableFuture
 
@@ -543,7 +560,8 @@ of the one of its run, both named after what they run:
   recorded.
 - A failure records its exception and sets the status of the span to error. A rejection adds the event
   `pipeline.rejected` with its reason, and leaves the status unset, so that the error rate of the traces does not
-  count the expected rejections.
+  count the expected rejections. A body rejecting the run outside of its steps adds no event: the span of the run
+  shows it in `pipeline.outcome` and `pipeline.reason`.
 - The summary is logged within the span of its run: the `trace_id` the instrumentation of the application puts in
   MDC links it to its trace.
 - The histograms `pipeline.run.duration` and `pipeline.step.duration`, in seconds, by `pipeline.name`,
@@ -551,11 +569,13 @@ of the one of its run, both named after what they run:
   dashboards, rather than counting lines of logs.
 - `OpenTelemetryObserver.builder(openTelemetry).stepSpans(false)` records the steps as events of the span of their
   run, with their attributes, when the volume of the traces matters as much as the one of the logs, and
-  `metrics(false)` leaves the histograms out.
+  `metrics(false)` leaves the histograms out. Without step spans, a rejected step gives an event named after it
+  rather than `pipeline.rejected`, and only the exception the run fails with is recorded.
 - A synchronous step is current while it runs, so that the instrumentation of the calls it makes gives them spans
   children of its own. In a Reactor pipeline, the span of a step is written into the context of its subscription for
   the [Reactor instrumentation](https://github.com/open-telemetry/opentelemetry-java-instrumentation/tree/main/instrumentation/reactor)
-  of OpenTelemetry, when the application has it.
+  of OpenTelemetry, when the application has it. The span of a run takes for parent the one current on the thread
+  subscribing to it, not one found only in the context of the subscription.
 
 `MicrometerObserver` gives each run the observation `pipeline.run`, and each step the observation `pipeline.step`,
 child of the one of its run, for the handlers of the application, such as its timers and its tracing bridge:
