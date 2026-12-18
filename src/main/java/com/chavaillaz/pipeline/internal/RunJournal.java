@@ -124,7 +124,7 @@ public final class RunJournal {
 
     /**
      * Gives the fields a step of this run puts in MDC: its path, the name of the outermost run, and its key, a
-     * {@code null} one removing the key of another run. An asynchronous step needs them all, running outside of the
+     * {@code null} one removing the key of another run. An asynchronous step needs them all, as it runs outside of the
      * scope of its run.
      *
      * @param path The path of the step

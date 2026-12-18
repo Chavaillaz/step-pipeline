@@ -16,8 +16,8 @@ public interface RunObservation {
     StepObservation startStep(StepStart step);
 
     /**
-     * Makes the run current on this thread, such as its span: the steps of a synchronous run run within it, and the
-     * summary of every run is written within it.
+     * Makes the run current on this thread, such as its span. The steps of a synchronous run execute within it, and
+     * the summary of every run is written within it.
      *
      * @return The scope to close on this same thread
      */

@@ -64,8 +64,8 @@ final class DefaultFutureRun implements FutureRun {
             record.reject(reason);
             return record.continuesRun() ? completedFuture(Boolean.FALSE) : failedFuture(journal.stop(reason));
         });
-        // False too when a condition rejecting by throwing left the step null, the run going on. Completed here, as a
-        // dependent stage would wrap the exception the check fails with
+        // False too when the run goes on after a condition rejecting by throwing, which leaves the step null.
+        // Completed here, as a dependent stage would wrap the exception the check fails with
         CompletableFuture<Boolean> holds = new CompletableFuture<>();
         checked.whenComplete((value, error) -> {
             if (error != null) {

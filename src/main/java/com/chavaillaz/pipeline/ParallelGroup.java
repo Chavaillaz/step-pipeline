@@ -152,8 +152,8 @@ final class ParallelGroup {
     }
 
     /**
-     * Runs a step of the group, on a thread of the executor, unless it ended while it waited for one, such as
-     * cancelled, or the deadline of the group passed meanwhile.
+     * Runs a step of the group on a thread of the executor, unless it ended while it waited for one, or the deadline
+     * of the group passed meanwhile.
      *
      * @return The exception the step ended with, {@code null} when it succeeded
      */

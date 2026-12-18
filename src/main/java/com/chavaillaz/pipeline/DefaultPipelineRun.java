@@ -176,8 +176,8 @@ final class DefaultPipelineRun implements PipelineRun {
     }
 
     /**
-     * Gives the exception a step ended with: for a nested run it called, the checked exception that run failed with,
-     * as for an unchecked one, rather than the exception carrying it out of the body.
+     * Gives the exception a step ended with: the one it threw, or for a nested run it called, the checked exception
+     * the run failed with rather than the {@link NestedFailure} carrying it out of the body.
      *
      * @param error The exception the step threw
      * @return The exception to record

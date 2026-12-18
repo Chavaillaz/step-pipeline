@@ -13,11 +13,11 @@
  *     OpenTelemetry</li>
  *     <li>{@link com.chavaillaz.pipeline.micrometer}: the observer giving observations of Micrometer</li>
  * </ul>
- * Reactor, Mutiny, OpenTelemetry and Micrometer are optional, the application bringing the ones it uses: they are
- * required statically, and not transitively, so that an application needs none it does not use, even on the module
- * path, where its module requires those it uses itself, their types being part of the API of the integrations.
+ * Reactor, Mutiny, OpenTelemetry and Micrometer are optional, and an application brings the ones it uses. They are
+ * required statically, not transitively, so that an application needs none it does not use: on the module path, its
+ * module requires those it uses itself, as their types are part of the API of the integrations.
  * Reactor, its Reactive Streams, OpenTelemetry and Micrometer declare no module, only the names of their automatic
- * modules: the warnings of javac against requiring such modules are suppressed, these libraries offering no other
+ * modules. The warnings of javac against requiring such modules are suppressed, as these libraries offer no other
  * module to require.
  */
 @SuppressWarnings("requires-automatic")

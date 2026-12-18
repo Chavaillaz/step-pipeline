@@ -15,7 +15,7 @@ import com.chavaillaz.pipeline.internal.Results;
  *     case Failed<Order> failed -> retryLater(message, failed.error());
  * }
  * }</pre>
- * A cancelled run has no result, nobody waiting for it any longer, but its summary is written.
+ * A cancelled run has no result, as nobody waits for it any longer, but its summary is written.
  *
  * @param <O> The type of the value the pipeline produces
  */
