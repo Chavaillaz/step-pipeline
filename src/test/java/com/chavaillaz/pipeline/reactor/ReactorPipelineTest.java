@@ -84,6 +84,28 @@ class ReactorPipelineTest {
         }
 
         @Test
+        @DisplayName("Times each step from the start of the run, with the ticker of the options")
+        void timesSteps() {
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("timed")
+                    .options(options)
+                    .flatMap("slow", value -> Mono.fromCallable(() -> {
+                        ticker.advanceMillis(30);
+                        return value;
+                    }))
+                    .flatMap("fast", value -> Mono.fromCallable(() -> {
+                        ticker.advanceMillis(2);
+                        return value;
+                    }))
+                    .build();
+
+            StepVerifier.create(pipeline.run("value")).expectNext("value").verifyComplete();
+
+            assertThat(writer.single().steps()).extracting(StepResult::start, StepResult::duration)
+                    .containsExactly(tuple(Duration.ZERO, Duration.ofMillis(30)),
+                            tuple(Duration.ofMillis(30), Duration.ofMillis(2)));
+        }
+
+        @Test
         @DisplayName("Leaves the conditions and the code after the run out of the steps before them")
         void leavesStepsBehind() {
             AtomicReference<String> inCondition = new AtomicReference<>();

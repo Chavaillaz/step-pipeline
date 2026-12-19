@@ -15,6 +15,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
@@ -42,6 +43,7 @@ import com.chavaillaz.pipeline.RejectedException;
 import com.chavaillaz.pipeline.RejectionPolicy;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepContext;
+import com.chavaillaz.pipeline.StepResult;
 import com.chavaillaz.pipeline.summary.RecordingWriter;
 
 @DisplayName("Future pipeline")
@@ -79,6 +81,28 @@ class FuturePipelineTest {
             assertThat(intake.name()).isEqualTo("intake");
             assertThat(outcomes(writer.single())).containsExactly(tuple("parse", SUCCEEDED),
                     tuple("positive", SUCCEEDED), tuple("double", SUCCEEDED), tuple("persist", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Times each step from the start of the run, with the ticker of the options")
+        void timesSteps() {
+            FuturePipeline<String, String> pipeline = FuturePipeline.<String>builder("timed")
+                    .options(options)
+                    .flatMap("slow", value -> {
+                        ticker.advanceMillis(30);
+                        return completedFuture(value);
+                    })
+                    .flatMap("fast", value -> {
+                        ticker.advanceMillis(2);
+                        return completedFuture(value);
+                    })
+                    .build();
+
+            assertThat(pipeline.run("value")).isCompletedWithValue("value");
+
+            assertThat(writer.single().steps()).extracting(StepResult::start, StepResult::duration)
+                    .containsExactly(tuple(Duration.ZERO, Duration.ofMillis(30)),
+                            tuple(Duration.ofMillis(30), Duration.ofMillis(2)));
         }
 
         @Test

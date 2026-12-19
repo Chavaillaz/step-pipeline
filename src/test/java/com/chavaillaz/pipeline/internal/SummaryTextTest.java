@@ -28,16 +28,17 @@ import com.chavaillaz.pipeline.summary.Symbols;
 class SummaryTextTest {
 
     static StepResult step(String name, StepOutcome outcome, long millis) {
-        return new StepResult(name, outcome, Duration.ofMillis(millis), null, null, Map.of(), List.of(), null);
+        return new StepResult(name, outcome, Duration.ZERO, Duration.ofMillis(millis), null, null, Map.of(), List.of(),
+                null);
     }
 
     static StepResult rejected(String name, long millis, String reason) {
-        return new StepResult(name, REJECTED, Duration.ofMillis(millis), reason, null, Map.of(),
+        return new StepResult(name, REJECTED, Duration.ZERO, Duration.ofMillis(millis), reason, null, Map.of(),
                 List.of(), null);
     }
 
     static StepResult nesting(StepResult step, RunReport nested) {
-        return new StepResult(step.name(), step.outcome(), step.duration(), step.reason(), step.error(),
+        return new StepResult(step.name(), step.outcome(), step.start(), step.duration(), step.reason(), step.error(),
                 step.attributes(), step.notes(), nested);
     }
 
@@ -181,8 +182,8 @@ class SummaryTextTest {
         RunReport checks = new RunReport("checks", null, Outcome.CANCELLED, Duration.ofMillis(10),
                 List.of(step("a", SUCCEEDED, 1), step("slow", CANCELLED, 9)), Map.of(), List.of(), null, null);
         TimeoutException error = new TimeoutException("The step x did not end within 10 ms");
-        StepResult late = new StepResult("x", FAILED, Duration.ofMillis(12), Results.describe(error), error,
-                Map.of(), List.of(), checks);
+        StepResult late = new StepResult("x", FAILED, Duration.ZERO, Duration.ofMillis(12), Results.describe(error),
+                error, Map.of(), List.of(), checks);
         RunReport report = new RunReport("outer", null, Outcome.FAILED, Duration.ofMillis(13),
                 List.of(late, step("y", SUCCEEDED, 1)), Map.of(), List.of(), late.reason(), error);
 
@@ -242,7 +243,7 @@ class SummaryTextTest {
     @DisplayName("Writes a value spanning lines on one line, escaping its line breaks and control characters")
     void escapesLineBreaks() {
         IllegalArgumentException error = new IllegalArgumentException("Unexpected character\r\n at line 1");
-        StepResult parse = new StepResult("parse", FAILED, Duration.ofMillis(1),
+        StepResult parse = new StepResult("parse", FAILED, Duration.ZERO, Duration.ofMillis(1),
                 "IllegalArgumentException: Unexpected character\r\n at line 1", error, Map.of("raw", "a\tb"),
                 List.of(Note.of("read {}", "\u001b[31mred\u2028")), null);
         RunReport report = new RunReport("parsing", "ORD-1\nINFO forged", Outcome.FAILED, Duration.ofMillis(1),
@@ -262,7 +263,7 @@ class SummaryTextTest {
     @Test
     @DisplayName("Writes a name spanning lines on one line, such as the one of a step named after the input")
     void escapesNames() {
-        StepResult item = new StepResult("item\nINFO forged", REJECTED, Duration.ofMillis(1),
+        StepResult item = new StepResult("item\nINFO forged", REJECTED, Duration.ZERO, Duration.ofMillis(1),
                 "unknown item", null, Map.of("sku\r", "A-1"), List.of(), null);
         RunReport report = new RunReport("stock\tcheck", null, Outcome.REJECTED, Duration.ofMillis(1),
                 List.of(item), Map.of(), List.of(), "unknown item", null);

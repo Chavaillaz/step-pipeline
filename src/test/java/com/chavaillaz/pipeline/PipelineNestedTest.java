@@ -15,6 +15,7 @@ import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -107,6 +108,28 @@ class PipelineNestedTest {
             assertThat(outcomes(nested)).containsExactly(
                     tuple("currency", SUCCEEDED), tuple("amount", SUCCEEDED), tuple("scale", SUCCEEDED));
             assertThat(nested.pipeline()).isEqualTo("order-validation");
+        }
+
+        @Test
+        @DisplayName("Times the steps of a nested run from the start of that run")
+        void timesNestedSteps() {
+            Pipeline<String, String> checks = Pipeline.<String>builder("checks")
+                    .options(options)
+                    .step("a", value -> ticker.advanceMillis(1))
+                    .step("b", value -> ticker.advanceMillis(1))
+                    .build();
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("outer")
+                    .options(options)
+                    .step("parse", value -> ticker.advanceMillis(2))
+                    .step("checks", checks)
+                    .build();
+
+            pipeline.run("value");
+
+            RunReport report = writer.single();
+            assertThat(step(report, "checks").start()).isEqualTo(Duration.ofMillis(2));
+            assertThat(step(report, "checks").nested().steps()).extracting(StepResult::start)
+                    .containsExactly(Duration.ZERO, Duration.ofMillis(1));
         }
 
         @Test

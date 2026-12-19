@@ -182,8 +182,8 @@ switch (intake.evaluate(message)) {
 }
 ```
 
-`orElseThrow()` gives the value of a result that succeeded, or throws as `run` does otherwise. Every result carries
-the `RunReport` of the run: its outcome, its duration, and each step with its outcome, duration, reason, attributes
+`orElseThrow()` gives the value of a result that succeeded, or throws as `run` does otherwise. Every result carries the
+`RunReport` of the run: its outcome, its duration, and each step with its outcome, start, duration, reason, attributes
 and notes, which tests can assert on. `report.step(path)` finds a step by its path, as the summary names it, such as
 `validate/amount` for a step of a nested run, and `decidingSteps()` gives the steps that decided how the run ended.
 

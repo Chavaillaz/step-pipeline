@@ -173,6 +173,28 @@ class PipelineParallelTest {
         }
 
         @Test
+        @DisplayName("Starts each step of a group at the start of the group, and the next step once all ended")
+        void startsTogether() {
+            // Only the last step of the group moves the time, after the start of each of them
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("starts")
+                    .options(options)
+                    .step("parse", value -> ticker.advanceMillis(2))
+                    .parallel(executor, group -> group
+                            .step("stock", value -> {
+                            })
+                            .step("fraud", value -> ticker.advanceMillis(3)))
+                    .step("persist", value -> ticker.advanceMillis(1))
+                    .build();
+
+            pipeline.run("value");
+
+            assertThat(writer.single().steps())
+                    .extracting(StepResult::name, StepResult::start)
+                    .containsExactly(tuple("parse", Duration.ZERO), tuple("stock", Duration.ofMillis(2)),
+                            tuple("fraud", Duration.ofMillis(2)), tuple("persist", Duration.ofMillis(5)));
+        }
+
+        @Test
         @DisplayName("Runs groups declared one after the other in turn, the second one seeing what the first gave")
         void runsGroupsInTurn() {
             Pipeline<Integer, Integer> pipeline = Pipeline.<Integer>builder("groups")

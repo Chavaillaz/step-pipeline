@@ -13,6 +13,7 @@ import org.jspecify.annotations.Nullable;
  *
  * @param name       The name of the step
  * @param outcome    How it ended, or why it did not run
+ * @param start      How long after the start of its run it started, zero when it did not run
  * @param duration   How long it ran, zero when it did not
  * @param reason     Why it was rejected or failed, if known
  * @param error      The exception it was rejected or failed with, if any
@@ -23,6 +24,7 @@ import org.jspecify.annotations.Nullable;
 public record StepResult(
         String name,
         StepOutcome outcome,
+        Duration start,
         Duration duration,
         @Nullable String reason,
         @Nullable Throwable error,
@@ -43,10 +45,10 @@ public record StepResult(
      *
      * @param name    The name of the step
      * @param outcome Why it did not run
-     * @return The result, without duration, attributes or notes
+     * @return The result, without start, duration, attributes or notes
      */
     public static StepResult of(String name, StepOutcome outcome) {
-        return new StepResult(name, outcome, Duration.ZERO, null, null, Map.of(), List.of(), null);
+        return new StepResult(name, outcome, Duration.ZERO, Duration.ZERO, null, null, Map.of(), List.of(), null);
     }
 
     /**

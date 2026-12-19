@@ -14,6 +14,7 @@ import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -41,6 +42,7 @@ import com.chavaillaz.pipeline.RejectedException;
 import com.chavaillaz.pipeline.RejectionPolicy;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepContext;
+import com.chavaillaz.pipeline.StepResult;
 import com.chavaillaz.pipeline.summary.RecordingWriter;
 
 @DisplayName("Mutiny pipeline")
@@ -74,6 +76,28 @@ class MutinyPipelineTest {
             assertThat(intake.name()).isEqualTo("intake");
             assertThat(outcomes(writer.single())).containsExactly(tuple("parse", SUCCEEDED),
                     tuple("positive", SUCCEEDED), tuple("double", SUCCEEDED), tuple("persist", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Times each step from the start of the run, with the ticker of the options")
+        void timesSteps() {
+            MutinyPipeline<String, String> pipeline = MutinyPipeline.<String>builder("timed")
+                    .options(options)
+                    .flatMap("slow", value -> Uni.createFrom().item(() -> {
+                        ticker.advanceMillis(30);
+                        return value;
+                    }))
+                    .flatMap("fast", value -> Uni.createFrom().item(() -> {
+                        ticker.advanceMillis(2);
+                        return value;
+                    }))
+                    .build();
+
+            subscribe(pipeline.run("value")).awaitItem().assertItem("value");
+
+            assertThat(writer.single().steps()).extracting(StepResult::start, StepResult::duration)
+                    .containsExactly(tuple(Duration.ZERO, Duration.ofMillis(30)),
+                            tuple(Duration.ofMillis(30), Duration.ofMillis(2)));
         }
 
         @Test

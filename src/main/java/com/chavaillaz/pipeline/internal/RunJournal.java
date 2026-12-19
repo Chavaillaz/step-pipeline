@@ -103,6 +103,16 @@ public final class RunJournal {
     }
 
     /**
+     * Gives the time from the start of the run to a reading of its ticker.
+     *
+     * @param ticks A reading of the ticker
+     * @return The time elapsed, zero for a reading taken before the run started
+     */
+    Duration elapsed(long ticks) {
+        return Duration.ofNanos(Math.max(0, ticks - start));
+    }
+
+    /**
      * Gives the prefix of the fields this run puts in MDC: the one of the outermost run, for a nested run.
      *
      * @return The prefix
@@ -452,8 +462,8 @@ public final class RunJournal {
             runError = error;
             reason = Results.describe(error);
         }
-        Duration duration = Duration.ofNanos(Math.max(0, ticker() - start));
-        return new RunReport(pipeline(), key, outcome, duration, results, attributes, notes, reason, runError);
+        return new RunReport(pipeline(), key, outcome, elapsed(ticker()), results, attributes, notes, reason,
+                runError);
     }
 
     private void write(RunReport report) {

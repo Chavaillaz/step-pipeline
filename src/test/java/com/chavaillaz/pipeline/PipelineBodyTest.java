@@ -11,6 +11,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -54,6 +55,28 @@ class PipelineBodyTest {
         assertThat(saved).containsExactly("42");
         assertThat(outcomes(writer.single())).containsExactly(
                 tuple("parse", SUCCEEDED), tuple("double", SUCCEEDED), tuple("save", SUCCEEDED));
+    }
+
+    @Test
+    @DisplayName("Times each step from the start of the run, the time between the steps included")
+    void timesSteps() {
+        Pipeline<String, String> pipeline = Pipeline.<String>builder("timed")
+                .options(options)
+                .body((input, run) -> {
+                    run.step("first", () -> ticker.advanceMillis(2));
+                    ticker.advanceMillis(1);
+                    return run.step("second", () -> {
+                        ticker.advanceMillis(3);
+                        return input;
+                    });
+                });
+
+        pipeline.run("value");
+
+        assertThat(writer.single().steps())
+                .extracting(StepResult::name, StepResult::start, StepResult::duration)
+                .containsExactly(tuple("first", Duration.ZERO, Duration.ofMillis(2)),
+                        tuple("second", Duration.ofMillis(3), Duration.ofMillis(3)));
     }
 
     @Test

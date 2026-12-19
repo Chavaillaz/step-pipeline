@@ -237,7 +237,8 @@ public final class StepRecord implements StepContext {
                 return false;
             }
             Duration duration = Duration.ofNanos(Math.max(0, journal.ticker() - start));
-            ended = new StepResult(name, outcome, duration, reason, error, attributes, notes, report);
+            ended = new StepResult(name, outcome, journal.elapsed(start), duration, reason, error, attributes, notes,
+                    report);
             result = ended;
         }
         RunJournal late = nested;

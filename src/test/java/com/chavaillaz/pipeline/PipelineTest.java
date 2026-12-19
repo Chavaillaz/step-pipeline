@@ -65,7 +65,7 @@ class PipelineTest {
         }
 
         @Test
-        @DisplayName("Times each step and the run with the ticker of the options")
+        @DisplayName("Times each step from the start of the run, and the run, with the ticker of the options")
         void timesSteps() {
             Pipeline<String, String> pipeline = Pipeline.<String>builder("timed")
                     .options(options)
@@ -76,8 +76,9 @@ class PipelineTest {
             pipeline.run("input");
 
             RunReport report = writer.single();
-            assertThat(report.steps()).extracting(StepResult::duration)
-                    .containsExactly(Duration.ofMillis(30), Duration.ofMillis(2));
+            assertThat(report.steps()).extracting(StepResult::start, StepResult::duration)
+                    .containsExactly(tuple(Duration.ZERO, Duration.ofMillis(30)),
+                            tuple(Duration.ofMillis(30), Duration.ofMillis(2)));
             assertThat(report.duration()).isEqualTo(Duration.ofMillis(32));
         }
 
