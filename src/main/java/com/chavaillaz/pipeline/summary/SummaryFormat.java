@@ -22,6 +22,21 @@ public enum SummaryFormat {
      * Each step on a line of its own, below the one of the run, aligned in columns, the steps of a nested run
      * indented under their step.
      */
-    TABLE
+    TABLE,
+
+    /**
+     * Each step on a line of its own, below the one of the run, aligned in columns, the lines of a tree joining the
+     * steps of a nested run to their step:
+     * <pre>
+     * order-intake [ORD-4712] rejected by validate/amount in 2.4 ms
+     * ├─ ✔ parse        2.0 ms
+     * ├─ ✘ validate     0.3 ms
+     * │  ├─ ✔ currency  0.1 ms
+     * │  └─ ✘ amount    0.1 ms  amount must be positive
+     * └─ · persist
+     * </pre>
+     * The lines are drawn in ASCII when every symbol is, such as with {@link Symbols#ASCII}.
+     */
+    TREE
 
 }

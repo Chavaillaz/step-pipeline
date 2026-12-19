@@ -307,7 +307,7 @@ WARN  order-intake [ORD-4712] rejected by validate/amount in 2.4 ms: ✔ parse 2
 ```
 
 - **The nested run gives the next steps its value**, and writes no summary of its own: its report is the `nested()`
-  of the `StepResult` of its step, and a list or a table indents its steps under the step.
+  of the `StepResult` of its step, and a list, a table or a tree shows its steps under the step.
 - **Its rejection rejects the step** with its reasons, and stops the run. Its failure fails the step, or rejects it when
   the outer run takes its exception as a rejection, the run then ending with that exception as its own.
 - **It runs with its own options**, such as its observers and the exceptions it takes as rejections, the summary
@@ -398,6 +398,20 @@ WARN  order-validation rejected by iban in 9.0 ms
 `✘ iban <0.1 ms (checksum mismatch)`, which reads the same in a proportional font, where those of a table no longer
 line up. A table lines up its columns by counting characters: a step name holding wide ones, such as Chinese
 characters, shifts the columns of its line.
+
+`SummaryFormat.TREE` lays out the steps as a table, the lines of a tree joining the steps of a nested run to their
+step:
+
+```text
+WARN  order-intake [ORD-4712] rejected by validate/amount in 2.4 ms
+├─ ✔ parse        2.0 ms
+├─ ✘ validate     0.3 ms
+│  ├─ ✔ currency  0.1 ms
+│  └─ ✘ amount    0.1 ms  amount must be positive
+└─ · persist
+```
+
+Its lines are drawn in ASCII, `|--` and `` `-- ``, when every symbol is, such as with `Symbols.ASCII`.
 
 `options.toBuilder()` starts new options from shared ones, such as for a pipeline whose summaries take other levels.
 

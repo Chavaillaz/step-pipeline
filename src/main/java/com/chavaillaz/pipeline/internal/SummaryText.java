@@ -1,9 +1,12 @@
 package com.chavaillaz.pipeline.internal;
 
+import static java.nio.charset.StandardCharsets.US_ASCII;
 import static java.util.stream.Collectors.joining;
 
+import java.nio.charset.CharsetEncoder;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -18,10 +21,11 @@ import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepOutcome;
 import com.chavaillaz.pipeline.StepResult;
+import com.chavaillaz.pipeline.summary.Symbols;
 
 /**
  * Writes the summary of a run as text, the steps of a run nested in a step within brackets after it on one line, or
- * indented under it on lines of their own:
+ * under it on lines of their own:
  * <pre>
  * order-intake [ORD-4712] rejected by validate in 4.1 ms: ✔ parse 2.0 ms, ✘ validate 0.1 ms (amount must be positive), · persist
  * order-intake [ORD-4713] rejected by checks/amount in 4.3 ms: ✔ parse 2.0 ms, ✘ checks 0.3 ms [✘ amount 0.1 ms (amount must be positive)], · persist
@@ -63,8 +67,9 @@ public final class SummaryText {
         }
         return switch (options.format()) {
             case LINE -> text.append(": ").append(items.stream().map(Item::inline).collect(joining(", "))).toString();
-            case LIST -> list(text, rows(items));
-            case TABLE -> table(text, rows(items));
+            case LIST -> list(text, rows(items, Indent.SPACES));
+            case TABLE -> table(text, rows(items, Indent.SPACES));
+            case TREE -> table(text, rows(items, tree(options.symbols())));
         };
     }
 
@@ -275,37 +280,48 @@ public final class SummaryText {
     /**
      * Lists the items as lines, each followed by the items nested in it, indented.
      */
-    private static List<Row> rows(List<Item> items) {
+    private static List<Row> rows(List<Item> items, Indent indent) {
         List<Row> rows = new ArrayList<>();
-        rows(items, "", rows);
+        rows(items, "", indent, rows);
         return rows;
     }
 
-    private static void rows(List<Item> items, String indent, List<Row> rows) {
-        for (Item item : items) {
-            rows.add(new Row(indent, item));
-            rows(item.nested(), indent + "  ", rows);
+    private static void rows(List<Item> items, String prefix, Indent indent, List<Row> rows) {
+        for (int index = 0; index < items.size(); index++) {
+            Item item = items.get(index);
+            boolean last = index == items.size() - 1;
+            rows.add(new Row(prefix + (last ? indent.lastItem() : indent.item()), item));
+            rows(item.nested(), prefix + (last ? indent.belowLast() : indent.below()), indent, rows);
         }
+    }
+
+    /**
+     * Gives the lines of a tree, drawn in ASCII when every symbol is, for a log pipeline that mangles Unicode.
+     */
+    private static Indent tree(Symbols symbols) {
+        CharsetEncoder ascii = US_ASCII.newEncoder();
+        return Arrays.stream(StepOutcome.values()).map(symbols::of).allMatch(ascii::canEncode)
+                ? Indent.ASCII_TREE
+                : Indent.TREE;
     }
 
     private static String list(StringBuilder text, List<Row> rows) {
         for (Row row : rows) {
-            text.append("\n  ").append(row.indent()).append(row.item().entry());
+            text.append('\n').append(row.prefix()).append(row.item().entry());
         }
         return text.toString();
     }
 
     private static String table(StringBuilder text, List<Row> rows) {
         int symbolWidth = width(rows, row -> row.item().symbol());
-        int labelWidth = width(rows, row -> row.indent() + row.item().label());
+        int labelWidth = width(rows, row -> row.prefix() + row.item().label());
         int durationWidth = width(rows, row -> row.item().duration());
         for (Row row : rows) {
             Item item = row.item();
-            StringBuilder line = new StringBuilder("  ")
-                    .append(row.indent())
+            StringBuilder line = new StringBuilder(row.prefix())
                     .append(pad(item.symbol(), symbolWidth, false))
                     .append(' ')
-                    .append(pad(item.label(), labelWidth - row.indent().length(), false));
+                    .append(pad(item.label(), labelWidth - row.prefix().length(), false));
             if (durationWidth > 0) {
                 line.append("  ").append(pad(item.duration() == null ? "" : item.duration(), durationWidth, true));
             }
@@ -366,9 +382,25 @@ public final class SummaryText {
     }
 
     /**
-     * An item as a line of a list or a table, indented as deep as it is nested.
+     * An item as a line, after the spaces or the lines of a tree showing how deep it is nested.
      */
-    private record Row(String indent, Item item) {
+    private record Row(String prefix, Item item) {
+    }
+
+    /**
+     * What a line starts with, as deep as its item is nested: spaces, or the lines of a tree.
+     *
+     * @param item      Before an item followed by others
+     * @param lastItem  Before the last item
+     * @param below     Before the items nested in an item followed by others
+     * @param belowLast Before the items nested in the last item
+     */
+    private record Indent(String item, String lastItem, String below, String belowLast) {
+
+        static final Indent SPACES = new Indent("  ", "  ", "  ", "  ");
+        static final Indent TREE = new Indent("├─ ", "└─ ", "│  ", "   ");
+        static final Indent ASCII_TREE = new Indent("|-- ", "`-- ", "|   ", "    ");
+
     }
 
 }

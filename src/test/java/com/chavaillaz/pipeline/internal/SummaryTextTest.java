@@ -96,6 +96,38 @@ class SummaryTextTest {
     }
 
     @Test
+    @DisplayName("Joins the steps of a nested run to its step by the lines of a tree")
+    void nestsTree() {
+        PipelineOptions options = PipelineOptions.builder().format(SummaryFormat.TREE).build();
+
+        assertThat(SummaryText.render(intake(validation()), options)).isEqualTo("""
+                order-intake [ORD-1] rejected by validate/amount in 5.0 ms
+                ├─ ✔ parse        2.0 ms
+                ├─ ✘ validate     3.0 ms  rules=3
+                │  ├─ ✔ currency  1.0 ms
+                │  ├─ ✘ amount    1.0 ms  amount must be positive
+                │  └─ · limit
+                └─ · persist""");
+    }
+
+    @Test
+    @DisplayName("Draws the lines of a tree in ASCII only when every symbol is")
+    void drawsAsciiTree() {
+        PipelineOptions ascii = PipelineOptions.builder().format(SummaryFormat.TREE).symbols(Symbols.ASCII).build();
+        PipelineOptions mixed = ascii.toBuilder().symbols(new Symbols("+", "✘", "!", "-", ".", "/")).build();
+
+        assertThat(SummaryText.render(intake(validation()), ascii)).isEqualTo("""
+                order-intake [ORD-1] rejected by validate/amount in 5.0 ms
+                |-- + parse         2.0 ms
+                |-- x validate      3.0 ms  rules=3
+                |   |-- + currency  1.0 ms
+                |   |-- x amount    1.0 ms  amount must be positive
+                |   `-- . limit
+                `-- . persist""");
+        assertThat(SummaryText.render(intake(validation()), mixed)).contains("\n├─ ✘ validate", "\n└─ . persist");
+    }
+
+    @Test
     @DisplayName("Aligns the columns of a table whose symbols differ in width")
     void alignsSymbols() {
         PipelineOptions options = PipelineOptions.builder()

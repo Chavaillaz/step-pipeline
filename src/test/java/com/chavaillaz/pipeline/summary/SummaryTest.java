@@ -188,6 +188,21 @@ class SummaryTest {
         }
 
         @Test
+        @DisplayName("Lays each step on a line of its own in columns, joined to the run by the lines of a tree")
+        void tree() {
+            Pipeline<String, Integer> pipeline = intake(PipelineOptions.builder().format(SummaryFormat.TREE).build());
+
+            pipeline.evaluate("-5");
+
+            assertThat(logs.message(LOGGER)).isEqualTo("""
+                    order-intake [ORD--5] rejected by validate in 2.1 ms
+                    ├─ ✔ parse     2.0 ms
+                    ├─ ✘ validate  0.1 ms  amount must be positive
+                    ├─ · enrich
+                    └─ · persist""");
+        }
+
+        @Test
         @DisplayName("Counts the consecutive steps with nothing to show when collapsing them")
         void collapses() {
             Pipeline<String, String> pipeline = Pipeline.<String>builder("collapsed")
