@@ -6,7 +6,7 @@
 
     <groupId>com.chavaillaz</groupId>
     <artifactId>step-pipeline</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
+    <version>1.1.0-SNAPSHOT</version>
     <packaging>jar</packaging>
 
     <name>${project.groupId}.${project.artifactId}</name>
@@ -39,7 +39,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <!-- The date every entry of the archives carries, so that a commit builds the same bytes wherever it is
              built. The release script sets it along with the version, through versions:set -->
-        <project.build.outputTimestamp>2026-12-02T00:00:00Z</project.build.outputTimestamp>
+        <project.build.outputTimestamp>2026-12-19T01:12:39Z</project.build.outputTimestamp>
         <maven.compiler.failOnWarning>true</maven.compiler.failOnWarning>
         <!-- The versions of the APIs the integrations are built on, which a build of the code quality workflow
              replaces with the oldest ones the README supports -->
