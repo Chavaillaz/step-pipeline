@@ -10,9 +10,20 @@ with a span per step. Where each step logs a line of its own, ten steps make ten
 OpenSearch for every message, while the summary makes one:
 
 ```text
-INFO  order-intake [ORD-4711] succeeded in 47 ms: ✔ parse 2.0 ms, ✔ validate 0.1 ms, ✔ enrich 31 ms (customer=C-42), ✔ persist 14 ms
-WARN  order-intake [ORD-4712] rejected by validate in 2.1 ms: ✔ parse 2.0 ms, ✘ validate 0.1 ms (amount must be positive), · enrich, · persist
+INFO  order-intake [ORD-4711] succeeded in 47 ms
+├─ ✔ parse     2.0 ms
+├─ ✔ validate  0.1 ms
+├─ ✔ enrich     31 ms  customer=C-42
+└─ ✔ persist    14 ms
+WARN  order-intake [ORD-4712] rejected by validate in 2.1 ms
+├─ ✔ parse     2.0 ms
+├─ ✘ validate  0.1 ms  amount must be positive
+├─ · enrich
+└─ · persist
 ```
+
+Unless said otherwise, the samples on this page lay the summary out as a tree, `SummaryFormat.TREE`, to keep it
+readable. By default, the summary takes a single line, see [The summary](#the-summary).
 
 The same pipeline runs synchronous code, `CompletableFuture` stages, [Project Reactor](https://projectreactor.io)
 and [SmallRye Mutiny](https://smallrye.io/smallrye-mutiny) chains, and gives its runs and steps spans and histograms
@@ -207,7 +218,10 @@ returns `false` and a rule records its rejection rather than throwing it, while 
 throws one. A rule calling such a step is rejected with the reason `rejected`, and the step is shown as not run.
 
 ```text
-WARN  order-validation rejected by amount, currency in 0.3 ms: ✘ amount 0.1 ms (amount must be positive), ✘ currency 0.1 ms (unknown currency), ✔ country 0.1 ms
+WARN  order-validation rejected by amount, currency in 0.3 ms
+├─ ✘ amount    0.1 ms  amount must be positive
+├─ ✘ currency  0.1 ms  unknown currency
+└─ ✔ country   0.1 ms
 ```
 
 Whatever the policy, a body catching the rejection of a step goes on, but the run still ends rejected by that step.
@@ -259,7 +273,12 @@ Pipeline<OrderMessage, Order> checkout = Pipeline.<OrderMessage>builder("checkou
 ```
 
 ```text
-INFO  checkout [ORD-4711] succeeded in 316 ms: ✔ parse 2.0 ms, ✔ stock 120 ms, ✔ fraud 300 ms, ✔ credit 80 ms, ✔ persist 14 ms
+INFO  checkout [ORD-4711] succeeded in 316 ms
+├─ ✔ parse    2.0 ms
+├─ ✔ stock    120 ms
+├─ ✔ fraud    300 ms
+├─ ✔ credit    80 ms
+└─ ✔ persist   14 ms
 ```
 
 - **Each step is given the value**, which passes on unchanged once all of them ended: the steps of a group must not
@@ -303,11 +322,16 @@ Pipeline<OrderMessage, Order> intake = Pipeline.<OrderMessage>builder("order-int
 ```
 
 ```text
-WARN  order-intake [ORD-4712] rejected by validate/amount in 2.4 ms: ✔ parse 2.0 ms, ✘ validate 0.3 ms [✔ currency 0.1 ms, ✘ amount 0.1 ms (amount must be positive)], · persist
+WARN  order-intake [ORD-4712] rejected by validate/amount in 2.4 ms
+├─ ✔ parse        2.0 ms
+├─ ✘ validate     0.3 ms
+│  ├─ ✔ currency  0.1 ms
+│  └─ ✘ amount    0.1 ms  amount must be positive
+└─ · persist
 ```
 
 - **The nested run gives the next steps its value**, and writes no summary of its own: its report is the `nested()`
-  of the `StepResult` of its step, and a list, a table or a tree shows its steps under the step.
+  of the `StepResult` of its step. The summary shows its steps under the step, or in brackets after it on one line.
 - **Its rejection rejects the step** with its reasons, and stops the run. Its failure fails the step, or rejects it when
   the outer run takes its exception as a rejection, the run then ending with that exception as its own.
 - **It runs with its own options**, such as its observers and the exceptions it takes as rejections, the summary
@@ -330,12 +354,31 @@ run writes a summary of its own.
 
 ### The summary
 
+By default, the summary takes a single line, which a search engine shows as one value. The steps of a nested run are
+written within brackets after their step:
+
+```text
+WARN  order-intake [ORD-4712] rejected by validate/amount in 2.4 ms: ✔ parse 2.0 ms, ✘ validate 0.3 ms [✔ currency 0.1 ms, ✘ amount 0.1 ms (amount must be positive)], · persist
+```
+
 Each step is marked by how it ended: ✔ succeeded, ✘ rejected, ⚠ failed, ○ skipped, · not run, ⊘ cancelled.
 
 ```text
-INFO  order-intake [ORD-4711] succeeded in 47 ms: ✔ parse 2.0 ms, ✔ validate 0.1 ms, ✔ enrich 31 ms (customer=C-42), ✔ persist 14 ms
-WARN  order-intake [ORD-4712] rejected by validate in 2.1 ms: ✔ parse 2.0 ms, ✘ validate 0.1 ms (amount must be positive), · enrich, · persist
-ERROR order-intake [ORD-4713] failed at enrich in 5.01 s: ✔ parse 2.0 ms, ✔ validate 0.1 ms, ⚠ enrich 5.01 s (SocketTimeoutException: Read timed out), · persist
+INFO  order-intake [ORD-4711] succeeded in 47 ms
+├─ ✔ parse     2.0 ms
+├─ ✔ validate  0.1 ms
+├─ ✔ enrich     31 ms  customer=C-42
+└─ ✔ persist    14 ms
+WARN  order-intake [ORD-4712] rejected by validate in 2.1 ms
+├─ ✔ parse     2.0 ms
+├─ ✘ validate  0.1 ms  amount must be positive
+├─ · enrich
+└─ · persist
+ERROR order-intake [ORD-4713] failed at enrich in 5.01 s
+├─ ✔ parse     2.0 ms
+├─ ✔ validate  0.1 ms
+├─ ⚠ enrich    5.01 s  SocketTimeoutException: Read timed out
+└─ · persist
 java.net.SocketTimeoutException: Read timed out
     at ...
 ```
@@ -346,7 +389,7 @@ java.net.SocketTimeoutException: Read timed out
   summary shows the exception of the step, while `pipeline.reason` and the stack trace show the wrapping one.
 - **A slow run**, taking longer than the duration given to `slowRun(...)` of the options, says so after its duration,
   and is logged at least at the level given with it, so that a run succeeding in 3 s rather than 50 ms is noticed
-  without a dashboard: `order-intake [ORD-4714] succeeded in 3.12 s, slower than 1.00 s: ...`. Durations are
+  without a dashboard: `order-intake [ORD-4714] succeeded in 3.12 s, slower than 1.00 s`. Durations are
   rounded, so a run just longer than the duration given may read `succeeded in 1.00 s, slower than 1.00 s`.
 - **The logger** is `com.chavaillaz.pipeline.` followed by the name of the pipeline, so that each pipeline can be
   tuned in the configuration of the logging, or the one given to `logger(...)` of the builder.
@@ -399,19 +442,9 @@ WARN  order-validation rejected by iban in 9.0 ms
 line up. A table lines up its columns by counting characters: a step name holding wide ones, such as Chinese
 characters, shifts the columns of its line.
 
-`SummaryFormat.TREE` lays out the steps as a table, the lines of a tree joining the steps of a nested run to their
-step:
-
-```text
-WARN  order-intake [ORD-4712] rejected by validate/amount in 2.4 ms
-├─ ✔ parse        2.0 ms
-├─ ✘ validate     0.3 ms
-│  ├─ ✔ currency  0.1 ms
-│  └─ ✘ amount    0.1 ms  amount must be positive
-└─ · persist
-```
-
-Its lines are drawn in ASCII, `|--` and `` `-- ``, when every symbol is, such as with `Symbols.ASCII`.
+`SummaryFormat.TREE`, which the samples on this page use, adds to a table the lines of a tree, joining the steps of a
+nested run to their step as in [Nested pipelines](#nested-pipelines). They are drawn in ASCII, `|--` and `` `-- ``,
+when every symbol is, such as with `Symbols.ASCII`.
 
 `options.toBuilder()` starts new options from shared ones, such as for a pipeline whose summaries take other levels.
 
