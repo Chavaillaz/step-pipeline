@@ -446,6 +446,19 @@ characters, shifts the columns of its line.
 nested run to their step as in [Nested pipelines](#nested-pipelines). They are drawn in ASCII, `|--` and `` `-- ``,
 when every symbol is, such as with `Symbols.ASCII`.
 
+`SummaryFormat.TIMELINE` adds to a tree a bar showing when each step ran, the run spanning 20 characters. Its bars are
+drawn in ASCII, `#`, when the lines of its tree are. The bars of the steps of a [group](#parallel-steps) overlap, as
+they run at once:
+
+```text
+INFO  checkout [ORD-4711] succeeded in 316 ms
+├─ ✔ parse    2.0 ms  ▏
+├─ ✔ stock    120 ms  ███████▊
+├─ ✔ fraud    300 ms  ███████████████████▏
+├─ ✔ credit    80 ms  █████▎
+└─ ✔ persist   14 ms                     █
+```
+
 `options.toBuilder()` starts new options from shared ones, such as for a pipeline whose summaries take other levels.
 
 A `SummaryWriter` given to `summaryWriter(...)` replaces the summary logged, such as to send the `RunReport` of each

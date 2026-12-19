@@ -203,6 +203,23 @@ class SummaryTest {
         }
 
         @Test
+        @DisplayName("Draws when each step ran on a bar after its duration, the run spanning 20 characters")
+        void timeline() {
+            Pipeline<String, Integer> pipeline = intake(PipelineOptions.builder()
+                    .format(SummaryFormat.TIMELINE)
+                    .build());
+
+            pipeline.evaluate("5");
+
+            assertThat(logs.message(LOGGER)).isEqualTo("""
+                    order-intake [ORD-5] succeeded in 47 ms
+                    ├─ ✔ parse     2.0 ms  ▉
+                    ├─ ✔ validate  0.1 ms   ▏
+                    ├─ ✔ enrich     31 ms   █████████████        customer=C-42
+                    └─ ✔ persist    14 ms                ██████""");
+        }
+
+        @Test
         @DisplayName("Counts the consecutive steps with nothing to show when collapsing them")
         void collapses() {
             Pipeline<String, String> pipeline = Pipeline.<String>builder("collapsed")

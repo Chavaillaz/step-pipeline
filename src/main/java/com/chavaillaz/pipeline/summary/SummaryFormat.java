@@ -37,6 +37,20 @@ public enum SummaryFormat {
      * </pre>
      * The lines are drawn in ASCII when every symbol is, such as with {@link Symbols#ASCII}.
      */
-    TREE
+    TREE,
+
+    /**
+     * As {@link #TREE}, with a bar showing when each step ran, the run spanning 20 characters:
+     * <pre>
+     * checkout [ORD-4711] succeeded in 316 ms
+     * ├─ ✔ parse    2.0 ms  ▏
+     * ├─ ✔ stock    120 ms  ███████▊
+     * ├─ ✔ fraud    300 ms  ███████████████████▏
+     * ├─ ✔ credit    80 ms  █████▎
+     * └─ ✔ persist   14 ms                     █
+     * </pre>
+     * The lines and bars are drawn in ASCII when every symbol is, such as with {@link Symbols#ASCII}.
+     */
+    TIMELINE
 
 }

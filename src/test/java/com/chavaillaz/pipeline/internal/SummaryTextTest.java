@@ -4,6 +4,7 @@ import static com.chavaillaz.pipeline.StepOutcome.CANCELLED;
 import static com.chavaillaz.pipeline.StepOutcome.FAILED;
 import static com.chavaillaz.pipeline.StepOutcome.NOT_RUN;
 import static com.chavaillaz.pipeline.StepOutcome.REJECTED;
+import static com.chavaillaz.pipeline.StepOutcome.SKIPPED;
 import static com.chavaillaz.pipeline.StepOutcome.SUCCEEDED;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -32,6 +33,14 @@ class SummaryTextTest {
                 null);
     }
 
+    /**
+     * Gives a step started the time given after the start of its run.
+     */
+    static StepResult step(String name, StepOutcome outcome, long startMillis, long millis) {
+        return new StepResult(name, outcome, Duration.ofMillis(startMillis), Duration.ofMillis(millis), null, null,
+                Map.of(), List.of(), null);
+    }
+
     static StepResult rejected(String name, long millis, String reason) {
         return new StepResult(name, REJECTED, Duration.ZERO, Duration.ofMillis(millis), reason, null, Map.of(),
                 List.of(), null);
@@ -48,6 +57,17 @@ class SummaryTextTest {
                         nesting(rejected("validate", 3, "amount must be positive"), validation),
                         StepResult.of("persist", NOT_RUN)),
                 Map.of(), List.of(), "amount must be positive", null);
+    }
+
+    /**
+     * Gives a run of 160 ms, an eighth of a character of its timeline lasting 1 ms, running three steps at once.
+     */
+    static RunReport checkout() {
+        return new RunReport("checkout", null, Outcome.SUCCEEDED, Duration.ofMillis(160),
+                List.of(step("parse", SUCCEEDED, 0, 2), step("stock", SUCCEEDED, 2, 48),
+                        step("fraud", SUCCEEDED, 2, 120), step("credit", SUCCEEDED, 2, 32),
+                        step("persist", SUCCEEDED, 122, 38)),
+                Map.of(), List.of(), null, null);
     }
 
     static RunReport validation() {
@@ -126,6 +146,113 @@ class SummaryTextTest {
                 |   `-- . limit
                 `-- . persist""");
         assertThat(SummaryText.render(intake(validation()), mixed)).contains("\n├─ ✘ validate", "\n└─ . persist");
+    }
+
+    @Test
+    @DisplayName("Draws each step from the character nearest to its start to the eighth nearest to its end")
+    void drawsTimeline() {
+        PipelineOptions options = PipelineOptions.builder().format(SummaryFormat.TIMELINE).build();
+
+        assertThat(SummaryText.render(checkout(), options)).isEqualTo("""
+                checkout succeeded in 160 ms
+                ├─ ✔ parse    2.0 ms  ▎
+                ├─ ✔ stock     48 ms  ██████▎
+                ├─ ✔ fraud    120 ms  ███████████████▎
+                ├─ ✔ credit    32 ms  ████▎
+                └─ ✔ persist   38 ms                 █████""");
+    }
+
+    @Test
+    @DisplayName("Draws the bars in ASCII when every symbol is, a step shorter than half a character as a mark")
+    void drawsAsciiTimeline() {
+        PipelineOptions options = PipelineOptions.builder()
+                .format(SummaryFormat.TIMELINE)
+                .symbols(Symbols.ASCII)
+                .build();
+
+        assertThat(SummaryText.render(checkout(), options)).isEqualTo("""
+                checkout succeeded in 160 ms
+                |-- + parse    2.0 ms  |
+                |-- + stock     48 ms  ######
+                |-- + fraud    120 ms  ###############
+                |-- + credit    32 ms  ####
+                `-- + persist   38 ms                 #####""");
+    }
+
+    @Test
+    @DisplayName("Ends the bars of a nested run with its step, which may have waited for a thread before running it")
+    void endsNestedTimeline() {
+        RunReport validation = new RunReport("order-validation", null, Outcome.REJECTED, Duration.ofMillis(8),
+                List.of(step("currency", SUCCEEDED, 0, 3),
+                        new StepResult("amount", REJECTED, Duration.ofMillis(3), Duration.ofMillis(5),
+                                "amount must be positive", null, Map.of(), List.of(), null),
+                        StepResult.of("limit", NOT_RUN)),
+                Map.of("rules", 3), List.of(), "amount must be positive", null);
+        RunReport report = new RunReport("order-intake", "ORD-1", Outcome.REJECTED, Duration.ofMillis(20),
+                List.of(step("parse", SUCCEEDED, 0, 4),
+                        new StepResult("validate", REJECTED, Duration.ofMillis(4), Duration.ofMillis(10),
+                                "amount must be positive", null, Map.of(), List.of(), validation),
+                        StepResult.of("persist", NOT_RUN)),
+                Map.of(), List.of(), "amount must be positive", null);
+        PipelineOptions options = PipelineOptions.builder().format(SummaryFormat.TIMELINE).build();
+
+        assertThat(SummaryText.render(report, options)).isEqualTo("""
+                order-intake [ORD-1] rejected by validate/amount in 20 ms
+                ├─ ✔ parse        4.0 ms  ████
+                ├─ ✘ validate      10 ms      ██████████        rules=3
+                │  ├─ ✔ currency  3.0 ms        ███
+                │  ├─ ✘ amount    5.0 ms           █████        amount must be positive
+                │  └─ · limit
+                └─ · persist""");
+    }
+
+    @Test
+    @DisplayName("Draws consecutive steps counted together from the start of the first to the end of the last")
+    void collapsesTimeline() {
+        RunReport report = new RunReport("batch", null, Outcome.SUCCEEDED, Duration.ofMillis(10),
+                List.of(step("a", SUCCEEDED, 0, 1), step("b", SUCCEEDED, 1, 2), step("c", SUCCEEDED, 3, 3),
+                        StepResult.of("d", SKIPPED), step("e", SUCCEEDED, 6, 4)),
+                Map.of(), List.of(), null, null);
+        PipelineOptions options = PipelineOptions.builder()
+                .format(SummaryFormat.TIMELINE)
+                .collapseSteps(true)
+                .build();
+
+        assertThat(SummaryText.render(report, options)).isEqualTo("""
+                batch succeeded in 10 ms
+                ├─ ✔ 3 steps  6.0 ms  ████████████
+                ├─ ○ d
+                └─ ✔ e        4.0 ms              ████████""");
+    }
+
+    @Test
+    @DisplayName("Marks a step at the least, keeps the bars within the timeline, and leaves them out when none ran")
+    void boundsTimeline() {
+        RunReport instant = new RunReport("instant", null, Outcome.SUCCEEDED, Duration.ZERO,
+                List.of(step("a", SUCCEEDED, 0, 0)), Map.of(), List.of(), null, null);
+        RunReport outside = new RunReport("outside", null, Outcome.SUCCEEDED, Duration.ofMillis(10),
+                List.of(step("early", SUCCEEDED, -5, 6), step("a", SUCCEEDED, 5, 10), step("b", SUCCEEDED, 12, 1)),
+                Map.of(), List.of(), null, null);
+        RunReport endless = new RunReport("endless", null, Outcome.SUCCEEDED, Duration.ofDays(400_000),
+                List.of(step("a", SUCCEEDED, 0, 1)), Map.of(), List.of(), null, null);
+        RunReport skipped = new RunReport("skipped", null, Outcome.SUCCEEDED, Duration.ofMillis(1),
+                List.of(StepResult.of("a", SKIPPED)), Map.of(), List.of(), null, null);
+        PipelineOptions options = PipelineOptions.builder().format(SummaryFormat.TIMELINE).build();
+
+        assertThat(SummaryText.render(instant, options)).isEqualTo("""
+                instant succeeded in <0.1 ms
+                └─ ✔ a  <0.1 ms  ▏""");
+        assertThat(SummaryText.render(outside, options)).isEqualTo("""
+                outside succeeded in 10 ms
+                ├─ ✔ early  6.0 ms  ██
+                ├─ ✔ a       10 ms            ██████████
+                └─ ✔ b      1.0 ms                     █""");
+        assertThat(SummaryText.render(endless, options)).isEqualTo("""
+                endless succeeded in 153722867 min 17 s
+                └─ ✔ a  1.0 ms  ▏""");
+        assertThat(SummaryText.render(skipped, options)).isEqualTo("""
+                skipped succeeded in 1.0 ms
+                └─ ○ a""");
     }
 
     @Test

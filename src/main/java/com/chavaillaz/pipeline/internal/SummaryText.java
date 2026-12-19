@@ -7,6 +7,7 @@ import java.nio.charset.CharsetEncoder;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -61,15 +62,17 @@ public final class SummaryText {
         if (details != null) {
             text.append(" (").append(details).append(')');
         }
-        List<Item> items = items(report.steps(), shownNotes(report), options);
+        List<Item> items = items(report.steps(), Duration.ZERO, shownNotes(report), options);
         if (items.isEmpty()) {
             return text.toString();
         }
         return switch (options.format()) {
             case LINE -> text.append(": ").append(items.stream().map(Item::inline).collect(joining(", "))).toString();
             case LIST -> list(text, rows(items, Indent.SPACES));
-            case TABLE -> table(text, rows(items, Indent.SPACES));
-            case TREE -> table(text, rows(items, tree(options.symbols())));
+            case TABLE -> table(text, rows(items, Indent.SPACES), null);
+            case TREE -> table(text, rows(items, tree(options.symbols())), null);
+            case TIMELINE -> table(text, rows(items, tree(options.symbols())),
+                    new Timeline(report.duration(), ascii(options.symbols())));
         };
     }
 
@@ -120,7 +123,11 @@ public final class SummaryText {
         return report.outcome() != Outcome.SUCCEEDED;
     }
 
-    private static List<Item> items(List<StepResult> steps, boolean notes, PipelineOptions options) {
+    /**
+     * Lists the steps as shown, their run starting at the base given on the time axis of the summary.
+     */
+    private static List<Item> items(List<StepResult> steps, Duration base, boolean notes,
+                                    PipelineOptions options) {
         List<Item> items = new ArrayList<>(steps.size());
         int index = 0;
         while (index < steps.size()) {
@@ -134,20 +141,50 @@ public final class SummaryText {
             }
             String symbol = options.symbols().of(step.outcome());
             if (end - index > 1) {
-                Duration total = steps.subList(index, end).stream()
+                List<StepResult> counted = steps.subList(index, end);
+                Duration total = counted.stream()
                         .map(StepResult::duration)
                         .reduce(Duration.ZERO, Duration::plus);
                 items.add(new Item(symbol, (end - index) + " steps", durationOf(step.outcome(), total), null,
-                        List.of()));
+                        interval(base, counted), List.of()));
             } else {
                 RunReport nested = step.nested();
-                List<Item> within = nested != null ? items(nested.steps(), notes, options) : List.of();
+                List<Item> within = nested != null
+                        ? items(nested.steps(), nestedStart(base, step, nested), notes, options)
+                        : List.of();
                 items.add(new Item(symbol, oneLine(step.name()), durationOf(step.outcome(), step.duration()),
-                        details(step, notes, options), within));
+                        details(step, notes, options), interval(base, List.of(step)), within));
             }
             index = end;
         }
         return items;
+    }
+
+    /**
+     * Gives when steps ran on the time axis of the summary, from the first start to the last end.
+     *
+     * @return The interval, {@code null} for steps that did not run
+     */
+    private static @Nullable Interval interval(Duration base, List<StepResult> steps) {
+        if (!steps.get(0).ran()) {
+            return null;
+        }
+        Duration start = steps.stream().map(StepResult::start).min(Comparator.naturalOrder()).orElseThrow();
+        Duration end = steps.stream()
+                .map(step -> step.start().plus(step.duration()))
+                .max(Comparator.naturalOrder())
+                .orElseThrow();
+        return new Interval(base.plus(start), base.plus(end));
+    }
+
+    /**
+     * Places a nested run on the time axis of the summary, ending with its step rather than starting with it: the
+     * step of a group waits for a thread before running it.
+     */
+    private static Duration nestedStart(Duration base, StepResult step, RunReport nested) {
+        Duration start = base.plus(step.start());
+        Duration ending = start.plus(step.duration()).minus(nested.duration());
+        return ending.compareTo(start) > 0 ? ending : start;
     }
 
     /**
@@ -296,13 +333,18 @@ public final class SummaryText {
     }
 
     /**
-     * Gives the lines of a tree, drawn in ASCII when every symbol is, for a log pipeline that mangles Unicode.
+     * Gives the lines of a tree, drawn in ASCII when every symbol is.
      */
     private static Indent tree(Symbols symbols) {
+        return ascii(symbols) ? Indent.ASCII_TREE : Indent.TREE;
+    }
+
+    /**
+     * Tells whether every symbol is ASCII, so that the lines and bars are too, for a log pipeline mangling Unicode.
+     */
+    private static boolean ascii(Symbols symbols) {
         CharsetEncoder ascii = US_ASCII.newEncoder();
-        return Arrays.stream(StepOutcome.values()).map(symbols::of).allMatch(ascii::canEncode)
-                ? Indent.ASCII_TREE
-                : Indent.TREE;
+        return Arrays.stream(StepOutcome.values()).map(symbols::of).allMatch(ascii::canEncode);
     }
 
     private static String list(StringBuilder text, List<Row> rows) {
@@ -312,10 +354,15 @@ public final class SummaryText {
         return text.toString();
     }
 
-    private static String table(StringBuilder text, List<Row> rows) {
+    /**
+     * Lays out the lines in columns, with the bar of each item when given a timeline.
+     */
+    private static String table(StringBuilder text, List<Row> rows, @Nullable Timeline timeline) {
         int symbolWidth = width(rows, row -> row.item().symbol());
         int labelWidth = width(rows, row -> row.prefix() + row.item().label());
         int durationWidth = width(rows, row -> row.item().duration());
+        // No bar shown when no step ran
+        Timeline bars = rows.stream().anyMatch(row -> row.item().interval() != null) ? timeline : null;
         for (Row row : rows) {
             Item item = row.item();
             StringBuilder line = new StringBuilder(row.prefix())
@@ -324,6 +371,10 @@ public final class SummaryText {
                     .append(pad(item.label(), labelWidth - row.prefix().length(), false));
             if (durationWidth > 0) {
                 line.append("  ").append(pad(item.duration() == null ? "" : item.duration(), durationWidth, true));
+            }
+            if (bars != null) {
+                Interval interval = item.interval();
+                line.append("  ").append(pad(interval == null ? "" : bars.bar(interval), Timeline.WIDTH, false));
             }
             if (item.details() != null) {
                 line.append("  ").append(item.details());
@@ -353,7 +404,7 @@ public final class SummaryText {
      * A step, or consecutive steps counted together, as shown, with the steps of the run it nested.
      */
     private record Item(String symbol, String label, @Nullable String duration, @Nullable String details,
-                        List<Item> nested) {
+                        @Nullable Interval interval, List<Item> nested) {
 
         /**
          * Writes the item without the items nested in it: {@code ✘ amount 0.1 ms (amount must be positive)}.
@@ -400,6 +451,53 @@ public final class SummaryText {
         static final Indent SPACES = new Indent("  ", "  ", "  ", "  ");
         static final Indent TREE = new Indent("├─ ", "└─ ", "│  ", "   ");
         static final Indent ASCII_TREE = new Indent("|-- ", "`-- ", "|   ", "    ");
+
+    }
+
+    /**
+     * When an item ran, from the start of the run the summary is about.
+     *
+     * @param start When it started
+     * @param end   When it ended
+     */
+    private record Interval(Duration start, Duration end) {
+    }
+
+    /**
+     * Draws when items ran on the time axis of a run, which spans {@link #WIDTH} characters.
+     *
+     * @param total The duration of the run
+     * @param ascii Whether the bars are drawn in ASCII
+     */
+    private record Timeline(Duration total, boolean ascii) {
+
+        static final int WIDTH = 20;
+        private static final String[] EIGHTHS = {"", "▏", "▎", "▍", "▌", "▋", "▊", "▉"};
+
+        /**
+         * Draws the bar of an interval: from the character nearest to its start, to the eighth of a character
+         * nearest to its end, at least a mark. In ASCII, a {@code #} for each character, or a {@code |} below half
+         * of one.
+         */
+        String bar(Interval interval) {
+            int first = Math.clamp(Math.round(position(interval.start()) / 8), 0, WIDTH - 1);
+            int eighths = Math.clamp(Math.round(position(interval.end())), first * 8 + 1, WIDTH * 8) - first * 8;
+            String before = " ".repeat(first);
+            if (ascii) {
+                int characters = Math.round(eighths / 8f);
+                return before + (characters == 0 ? "|" : "#".repeat(characters));
+            }
+            return before + "█".repeat(eighths / 8) + EIGHTHS[eighths % 8];
+        }
+
+        /**
+         * Gives where a time falls on the timeline, in eighths of a character from its start.
+         */
+        private double position(Duration time) {
+            return total.isZero()
+                    ? 0
+                    : Durations.saturatedNanos(time) * (WIDTH * 8.0) / Durations.saturatedNanos(total);
+        }
 
     }
 

@@ -46,7 +46,10 @@ public final class Durations {
         return (seconds / 60) + " min " + (seconds % 60) + " s";
     }
 
-    private static long saturatedNanos(Duration duration) {
+    /**
+     * Gives a duration in nanoseconds, the bound of a long for one too long for it.
+     */
+    static long saturatedNanos(Duration duration) {
         try {
             return duration.toNanos();
         } catch (ArithmeticException tooLong) {
