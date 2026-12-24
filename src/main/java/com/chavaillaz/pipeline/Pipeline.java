@@ -437,7 +437,7 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
          *
          * @param executor The executor running the steps, which has to run each step it accepts, even while its
          *                 threads wait for a nested group, such as one starting a virtual thread per task
-         * @param timeout  How long the steps may take, from the start of the group
+         * @param timeout  How long the steps may take, once their conditions are tested
          * @param group    The function declaring the steps
          * @return The builder
          * @throws IllegalArgumentException If the timeout is not positive
@@ -608,7 +608,8 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
 
         /**
          * Runs the steps the previous call declared only when a condition holds, verified on the thread of the run
-         * before they start: they are reported as skipped otherwise. Called again, both conditions have to hold.
+         * before any step of the group starts: they are reported as skipped otherwise. Called again, both conditions
+         * have to hold.
          *
          * @param condition The condition on the value they are given
          * @return The group
