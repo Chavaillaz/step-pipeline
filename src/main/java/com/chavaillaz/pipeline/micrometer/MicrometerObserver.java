@@ -4,6 +4,7 @@ import static java.util.Objects.requireNonNull;
 
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import io.micrometer.observation.NullObservation;
 import io.micrometer.observation.Observation;
@@ -175,12 +176,13 @@ public final class MicrometerObserver implements PipelineObserver {
     }
 
     /**
-     * The observation of a run.
+     * The observation of a run, and the thread running the code of the run within it, if any.
      */
     private final class RunObserved implements RunObservation {
 
         private final String pipeline;
         private final Observation observation;
+        private final AtomicReference<@Nullable Thread> thread = new AtomicReference<>();
 
         private RunObserved(String pipeline, Observation observation) {
             this.pipeline = pipeline;
@@ -190,7 +192,8 @@ public final class MicrometerObserver implements PipelineObserver {
         @Override
         public StepObservation startStep(StepStart step) {
             if (!stepObservations) {
-                return UNOBSERVED;
+                // A run the registry does not observe leaves its steps the observation around it, such as of a server
+                return observation.isNoop() ? UNOBSERVED : new StepUnobserved(this);
             }
             Observation stepObservation = Observation.createNotStarted(STEP_OBSERVATION, registry)
                     .contextualName(step.name())
@@ -203,7 +206,12 @@ public final class MicrometerObserver implements PipelineObserver {
 
         @Override
         public ObservationScope makeCurrent() {
-            return new ObservedScope(observation);
+            ObservationScope scope = new ObservedScope(observation);
+            thread.set(Thread.currentThread());
+            return () -> {
+                thread.set(null);
+                scope.close();
+            };
         }
 
         @Override
@@ -268,6 +276,37 @@ public final class MicrometerObserver implements PipelineObserver {
     }
 
     /**
+     * A step without an observation of its own, which runs within the one of its run.
+     */
+    private final class StepUnobserved implements StepObservation {
+
+        private final RunObserved run;
+
+        private StepUnobserved(RunObserved run) {
+            this.run = run;
+        }
+
+        @Override
+        public ObservationScope makeCurrent() {
+            // The thread of the run is within its observation already, or within one its body opened around the step.
+            // On another thread, one of the body cannot be told from the one of a call whose end starts the step: the
+            // run replaces either
+            return run.thread.get() == Thread.currentThread() ? ObservationScope.noop() : new ObservedScope(run.observation);
+        }
+
+        @Override
+        public Map<Object, Object> contextEntries() {
+            return Map.of(CONTEXT_KEY, run.observation);
+        }
+
+        @Override
+        public void end(StepResult result) {
+            // The run only is observed
+        }
+
+    }
+
+    /**
      * Builds the observer.
      */
     public static final class Builder {
@@ -280,7 +319,8 @@ public final class MicrometerObserver implements PipelineObserver {
         }
 
         /**
-         * Sets whether each step has an observation of its own, which it does by default.
+         * Sets whether each step has an observation of its own, which it does by default, or runs within the one of
+         * its run.
          *
          * @param stepObservations {@code false} to only observe the runs
          * @return This builder
