@@ -283,21 +283,22 @@ INFO  checkout [ORD-4711] succeeded in 316 ms
 
 - **Each step is given the value**, which passes on unchanged once all of them ended: the steps of a group must not
   depend on each other, and the value has to be safe to read from several threads.
-- **The summary lists them in the order declared**, each timed from the start of the group, its wait for a thread of
-  the executor included.
+- **The summary lists them in the order declared**, each timed once the conditions of the group are tested, its wait
+  for a thread of the executor included.
 - **A step sees on its thread what it would see on the thread of the run**: itself through `StepContext.current()`,
   its span or observation, child of the run, and the MDC of the thread of the run with its own `pipeline.step`.
 - **A step failing or rejecting the value lets the others end**: the run then fails with the first failure in their
   order, or else stops as the rejection policy has it, reporting every rejection of the group. A step runs whatever
   the others give, so a check guarding an action goes before the group rather than in it.
 - **`when(...)`** conditions the step before it in a group, and the whole group after `parallel(...)`, verified on the
-  thread of the run before the steps start. The condition of the group is tested for each of its steps, once the
-  condition of the step holds.
+  thread of the run before any step of the group starts. The condition of the group is tested for each of its steps,
+  once the condition of the step holds.
 - **Interrupted while it waits**, the thread of the run cancels the steps still running, interrupting them, and the
   run fails with the `InterruptedException`.
-- **`parallel(executor, timeout, group)` gives the group a deadline**: the steps still running when it passes fail with
-  a `TimeoutException` and are interrupted, the run not waiting for them to stop. Those still waiting for a thread
-  fail the same way and never start, and a pipeline nested in a late step starts no other step.
+- **`parallel(executor, timeout, group)` gives the group a deadline**, counted once its conditions are tested: the
+  steps still running when it passes fail with a `TimeoutException` and are interrupted, the run not waiting for them
+  to stop. Those still waiting for a thread fail the same way and never start, and a pipeline nested in a late step
+  starts no other step.
 - **The executor runs every step it accepts**, as the run waits for all of them: a step it refuses, such as when shut
   down, fails, while one it dropped silently would never end without a deadline.
 - **A bounded executor can run out of threads** when a step of a group waits for another group on that executor,

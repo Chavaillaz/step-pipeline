@@ -39,7 +39,7 @@ final class ParallelGroup {
      * Creates a group.
      *
      * @param executor The executor running its steps
-     * @param timeout  How long its steps may take from its start, if limited
+     * @param timeout  How long its steps may take once their conditions are tested, if limited
      */
     ParallelGroup(Executor executor, @Nullable Duration timeout) {
         this.executor = executor;
@@ -57,26 +57,20 @@ final class ParallelGroup {
      * @throws Exception The exception ending the run, if any
      */
     void execute(List<SyncStep> members, @Nullable Object value, RunJournal journal) throws Exception {
-        long begin = System.nanoTime();
-        // Decided before any of them starts: the steps of a group do not see the outcomes of each other
-        List<Boolean> startable = members.stream().map(member -> journal.mayStart(member.kind())).toList();
         Handoff handoff = Handoff.capture();
+        List<Tested> tested = test(members, value, journal);
+        long begin = System.nanoTime();
         List<Started> started = new ArrayList<>();
         try {
-            for (int i = 0; i < members.size(); i++) {
-                SyncStep member = members.get(i);
-                if (!startable.get(i)) {
-                    journal.notRun(member.name());
-                    continue;
-                }
-                Started start = start(member, value, journal, handoff, begin);
+            for (int i = 0; i < tested.size(); i++) {
+                Started start = start(members.get(i), tested.get(i), value, journal, handoff, begin);
                 if (start != null) {
                     started.add(start);
                 }
             }
         } catch (InterruptedException | CancellationException stopped) {
-            // A condition interrupted on the thread of the run, or the run cancelled while one ran: the group stops as
-            // it would while waiting for its steps
+            // A condition interrupted on the thread of the run, or the run cancelled while the steps start: the group
+            // stops as it would while waiting for them
             cancel(started);
             throw stopped;
         }
@@ -102,44 +96,73 @@ final class ParallelGroup {
             journal.relay(ending);
             throw new Relayed(ending);
         }
-        if (startable.contains(false)) {
+        if (tested.stream().anyMatch(step -> step.outcome() == StepOutcome.NOT_RUN)) {
             // The rejection recorded before the group ends the run after it, as it would before such a step
             throw journal.stop(null);
         }
     }
 
     /**
-     * Starts a step of the group on the executor, unless its condition does not hold.
+     * Tests the conditions of the steps on the thread of the run, before any of them starts: the steps of a group do
+     * not see the outcomes of each other, nor do their conditions, whose time the deadline leaves out.
      *
-     * @return The step started, or {@code null} when skipped
-     * @throws InterruptedException  If its condition is interrupted, on the thread of the run
+     * @return What becomes of each step, up to the one whose condition is interrupted, if any: none starts then
+     * @throws CancellationException If the run ended while a condition ran
+     */
+    private static List<Tested> test(List<SyncStep> members, @Nullable Object value, RunJournal journal) {
+        List<Tested> tested = new ArrayList<>(members.size());
+        for (SyncStep member : members) {
+            if (journal.ended()) {
+                // Cancelled while a condition ran, such as with the step the run is nested in
+                throw journal.endedBefore(member.name());
+            }
+            Tested step = journal.mayStart(member.kind())
+                    ? test(member.condition(), value)
+                    : new Tested(StepOutcome.NOT_RUN, null);
+            tested.add(step);
+            if (step.error() instanceof InterruptedException) {
+                tested.replaceAll(before -> before.starts() ? new Tested(StepOutcome.NOT_RUN, null) : before);
+                return tested;
+            }
+        }
+        return tested;
+    }
+
+    private static Tested test(@Nullable StepPredicate<Object> condition, @Nullable Object value) {
+        try {
+            boolean applies = condition == null || condition.test(value);
+            return new Tested(applies ? null : StepOutcome.SKIPPED, null);
+        } catch (Throwable error) {
+            return new Tested(null, error);
+        }
+    }
+
+    /**
+     * Starts a step of the group on the executor, or records why it does not run.
+     *
+     * @return The step started, or {@code null} when it does not run
+     * @throws InterruptedException  If its condition was interrupted, on the thread of the run
      * @throws CancellationException If the run ended before the step started
      */
-    private @Nullable Started start(SyncStep member, @Nullable Object value, RunJournal journal,
+    private @Nullable Started start(SyncStep member, Tested tested, @Nullable Object value, RunJournal journal,
                                     Handoff handoff, long begin) throws InterruptedException {
-        StepPredicate<Object> condition = member.condition();
-        if (condition != null) {
-            boolean applies;
-            try {
-                applies = condition.test(value);
-            } catch (Throwable error) {
-                StepRecord record = journal.startStep(member.name(), member.kind());
-                record.end(error);
-                if (error instanceof InterruptedException interrupted) {
-                    throw interrupted;
-                }
-                return new Started(record, completedFuture(error));
-            }
-            if (!applies) {
-                journal.skip(member.name());
-                return null;
-            }
+        if (tested.outcome() == StepOutcome.NOT_RUN) {
+            journal.notRun(member.name());
+            return null;
         }
-        if (journal.ended()) {
-            // Cancelled while a condition ran, such as with the step the run is nested in
-            throw journal.endedBefore(member.name());
+        if (tested.outcome() == StepOutcome.SKIPPED) {
+            journal.skip(member.name());
+            return null;
         }
         StepRecord record = journal.startStep(member.name(), member.kind());
+        Throwable error = tested.error();
+        if (error != null) {
+            record.end(error);
+            if (error instanceof InterruptedException interrupted) {
+                throw interrupted;
+            }
+            return new Started(record, completedFuture(error));
+        }
         FutureTask<@Nullable Throwable> task = new FutureTask<>(() -> run(member, value, journal, record, handoff, begin));
         try {
             executor.execute(task);
@@ -192,7 +215,7 @@ final class ParallelGroup {
      * Waits for the steps started to end, cancelling those still running when this thread is interrupted.
      *
      * @param started The steps started
-     * @param begin   When the group started, as {@link System#nanoTime()} gave it
+     * @param begin   When the steps started, as {@link System#nanoTime()} gave it
      * @return The exception each step ended with, {@code null} for those that succeeded
      * @throws InterruptedException If this thread is interrupted while it waits
      */
@@ -269,6 +292,20 @@ final class ParallelGroup {
         } catch (ArithmeticException tooLong) {
             return Long.MAX_VALUE;
         }
+    }
+
+    /**
+     * What becomes of a step of a group once its condition is tested.
+     *
+     * @param outcome Why the step does not run, if it does not
+     * @param error   The exception its condition threw, if any
+     */
+    private record Tested(@Nullable StepOutcome outcome, @Nullable Throwable error) {
+
+        boolean starts() {
+            return outcome == null && error == null;
+        }
+
     }
 
     /**
