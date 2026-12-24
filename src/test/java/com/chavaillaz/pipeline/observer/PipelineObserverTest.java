@@ -9,6 +9,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import reactor.core.publisher.Mono;
 
 import com.chavaillaz.pipeline.LogCapture;
 import com.chavaillaz.pipeline.Outcome;
@@ -16,6 +17,7 @@ import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepResult;
+import com.chavaillaz.pipeline.reactor.ReactorPipeline;
 import com.chavaillaz.pipeline.summary.RecordingWriter;
 
 @DisplayName("Pipeline observer")
@@ -56,6 +58,36 @@ class PipelineObserverTest {
                 "summary",
                 "second close run", "first close run",
                 "first end run SUCCEEDED", "second end run SUCCEEDED");
+    }
+
+    @Test
+    @DisplayName("Closes the scopes of a reactive step for the operators after it, and opens them again for its publisher")
+    void leavesReactiveStep() {
+        List<String> calls = new CopyOnWriteArrayList<>();
+        ReactorPipeline.<String>builder("observed")
+                .options(PipelineOptions.builder()
+                        .summaryWriter(report -> calls.add("summary"))
+                        .observer(new Tracing("first", calls))
+                        .observer(new Tracing("second", calls))
+                        .build())
+                .<String>body((input, run) -> Mono.<String>create(sink -> {
+                            sink.success(input);
+                            calls.add("publisher");
+                        })
+                        .transform(run.step("work"))
+                        .doOnNext(value -> calls.add("operator")))
+                .run("K")
+                .block();
+
+        assertThat(calls)
+                .containsSequence(
+                        "second close step", "first close step",
+                        "first end step SUCCEEDED", "second end step SUCCEEDED",
+                        "operator")
+                .containsSequence(
+                        "first open step", "second open step",
+                        "publisher",
+                        "second close step", "first close step");
     }
 
     @Test

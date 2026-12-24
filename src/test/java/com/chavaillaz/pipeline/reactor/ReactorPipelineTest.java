@@ -561,6 +561,42 @@ class ReactorPipelineTest {
         }
 
         @Test
+        @DisplayName("Keeps the step of a synchronous pipeline emitting from it the value of a step")
+        void keepsSynchronousStepAfterSignal() {
+            AtomicReference<String> field = new AtomicReference<>();
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("receiver")
+                    .options(options)
+                    .body((input, run) -> Mono.<String>create(sink -> Pipeline.<String>builder("reader")
+                                    .options(options)
+                                    .step("read", value -> {
+                                        sink.success(value);
+                                        StepContext.current().attribute("length", value.length());
+                                        field.set(MDC.get("pipeline.step"));
+                                    })
+                                    .build()
+                                    .run(input))
+                            .transform(run.step("receive")));
+
+            StepVerifier.create(pipeline.run("21")).expectNext("21").verifyComplete();
+            assertThat(writer.reports()).extracting(RunReport::pipeline).containsExactly("receiver", "reader");
+            assertThat(step(writer.reports().getLast(), "read").attributes()).containsEntry("length", 2);
+            assertThat(field).hasValue("read");
+        }
+
+        @Test
+        @DisplayName("Passes a value on before its publisher goes on, such as to release it")
+        void passesOnBeforeRelease() {
+            ReactorPipeline<String, Boolean> pipeline = ReactorPipeline.<String>builder("release")
+                    .options(options)
+                    .body((input, run) -> Mono
+                            .using(() -> new AtomicBoolean(true), Mono::just, open -> open.set(false), false)
+                            .transform(run.step("open"))
+                            .map(AtomicBoolean::get));
+
+            StepVerifier.create(pipeline.run("21")).expectNext(true).verifyComplete();
+        }
+
+        @Test
         @DisplayName("Leaves no step behind on a thread emitting while the step is subscribed")
         void leavesEmittingThreadAlone() throws Exception {
             try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
