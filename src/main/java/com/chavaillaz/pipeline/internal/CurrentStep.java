@@ -37,19 +37,21 @@ public final class CurrentStep {
     /**
      * Makes a step the one running on this thread.
      *
-     * @param record The step
+     * @param record The step, or {@code null} for none
      * @return The scope restoring the step running before
      */
-    static ObservationScope enter(StepRecord record) {
+    static ObservationScope enter(@Nullable StepRecord record) {
         StepRecord previous = CURRENT.get();
-        CURRENT.set(record);
-        return () -> {
-            if (previous == null) {
-                CURRENT.remove();
-            } else {
-                CURRENT.set(previous);
-            }
-        };
+        set(record);
+        return () -> set(previous);
+    }
+
+    private static void set(@Nullable StepRecord record) {
+        if (record == null) {
+            CURRENT.remove();
+        } else {
+            CURRENT.set(record);
+        }
     }
 
     /**

@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
@@ -24,6 +25,7 @@ import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.testing.junit5.OpenTelemetryExtension;
 import io.opentelemetry.sdk.trace.data.EventData;
 import io.opentelemetry.sdk.trace.data.SpanData;
+import io.smallrye.mutiny.Uni;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -34,6 +36,7 @@ import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.StepContext;
+import com.chavaillaz.pipeline.mutiny.MutinyPipeline;
 import com.chavaillaz.pipeline.reactor.ReactorPipeline;
 
 @DisplayName("OpenTelemetry observer")
@@ -59,6 +62,31 @@ class OpenTelemetryObserverTest {
 
     static Tracer tracer() {
         return OTEL.getOpenTelemetry().getTracer("test");
+    }
+
+    /**
+     * Answers within the span of a call, as an instrumented client does, which goes on within it afterward.
+     */
+    static void call(Runnable answer) {
+        Span span = tracer().spanBuilder("call").startSpan();
+        Scope scope = span.makeCurrent();
+        try {
+            answer.run();
+            span.setAttribute("current", Span.current() == span);
+        } finally {
+            scope.close();
+            span.end();
+        }
+    }
+
+    /**
+     * Gives the span current on a thread once it ran a pipeline.
+     */
+    static SpanContext spanLeftBy(Runnable run) throws Exception {
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            executor.submit(run).get();
+            return executor.submit(() -> Span.current().getSpanContext()).get();
+        }
     }
 
     /**
@@ -370,6 +398,38 @@ class OpenTelemetryObserverTest {
 
         assertThat(span("call").getParentSpanId()).isEqualTo(span("reactive").getSpanId());
         assertThat(after.get().isValid()).isFalse();
+    }
+
+    @Test
+    @DisplayName("Leaves no span to the code after a step whose call answers at once within its own, nor to its thread")
+    void leavesSpanOfCall() throws Exception {
+        List<SpanContext> after = new CopyOnWriteArrayList<>();
+        ReactorPipeline<String, String> reactor = ReactorPipeline.<String>builder("reactor")
+                .options(options(observer()))
+                .map("trim", String::trim)
+                .flatMap("lookup", value -> Mono.<String>create(sink -> call(() -> sink.success(value))))
+                .build();
+        MutinyPipeline<String, String> mutiny = MutinyPipeline.<String>builder("mutiny")
+                .options(options(observer()))
+                .map("strip", String::strip)
+                .flatMap("find", value -> Uni.createFrom()
+                        .<String>emitter(emitter -> call(() -> emitter.complete(value))))
+                .build();
+
+        SpanContext leftByReactor = spanLeftBy(() -> reactor.run("value")
+                .doOnNext(value -> after.add(Span.current().getSpanContext()))
+                .block());
+        SpanContext leftByMutiny = spanLeftBy(() -> mutiny.run("value")
+                .invoke(() -> after.add(Span.current().getSpanContext()))
+                .await().indefinitely());
+
+        assertThat(leftByReactor).isEqualTo(SpanContext.getInvalid());
+        assertThat(leftByMutiny).isEqualTo(SpanContext.getInvalid());
+        assertThat(after).containsExactly(SpanContext.getInvalid(), SpanContext.getInvalid());
+        assertThat(OTEL.getSpans()).filteredOn(span -> span.getName().equals("call"))
+                .extracting(SpanData::getParentSpanId, span -> span.getAttributes().get(booleanKey("current")))
+                .containsExactlyInAnyOrder(
+                        tuple(span("lookup").getSpanId(), true), tuple(span("find").getSpanId(), true));
     }
 
     @Test

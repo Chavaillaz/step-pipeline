@@ -134,15 +134,8 @@ public final class StepRecord implements StepContext {
      *
      * @return The scope to close on this same thread
      */
-    public ObservationScope enter() {
-        ObservationScope current = CurrentStep.enter(this);
-        ObservationScope observed = observation.makeCurrent();
-        ObservationScope mdc = Mdc.put(journal.stepFields(path));
-        return () -> {
-            mdc.close();
-            observed.close();
-            current.close();
-        };
+    public Scope enter() {
+        return new Scope();
     }
 
     /**
@@ -250,6 +243,48 @@ public final class StepRecord implements StepContext {
         journal.stepEnded(ended);
         observation.end(ended);
         return true;
+    }
+
+    /**
+     * Makes the step the one running on a thread, until closed on that same thread.
+     */
+    public final class Scope implements ObservationScope {
+
+        private final @Nullable StepRecord before;
+        private final ObservationScope current;
+        private final ObservationScope observed;
+        private final Mdc.Entries mdc;
+
+        private Scope() {
+            before = CurrentStep.record();
+            current = CurrentStep.enter(StepRecord.this);
+            observed = observation.makeCurrent();
+            mdc = Mdc.put(journal.stepFields(path));
+        }
+
+        @Override
+        public void close() {
+            mdc.close();
+            observed.close();
+            current.close();
+        }
+
+        /**
+         * Leaves the step for a while, giving back to what runs outside of it what was current before.
+         *
+         * @return The scope to close on this same thread to go back to the step
+         */
+        ObservationScope outside() {
+            ObservationScope fields = mdc.outside();
+            ObservationScope observations = Observers.outside(observed);
+            ObservationScope running = CurrentStep.enter(before);
+            return () -> {
+                running.close();
+                observations.close();
+                fields.close();
+            };
+        }
+
     }
 
 }

@@ -5,6 +5,7 @@ import static java.util.Objects.requireNonNull;
 import java.util.Locale;
 import java.util.Map;
 
+import io.micrometer.observation.NullObservation;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import org.jspecify.annotations.Nullable;
@@ -13,6 +14,8 @@ import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepOutcome;
 import com.chavaillaz.pipeline.StepResult;
+import com.chavaillaz.pipeline.internal.OpenTelemetryContext;
+import com.chavaillaz.pipeline.internal.OrderedScope;
 import com.chavaillaz.pipeline.observer.ObservationScope;
 import com.chavaillaz.pipeline.observer.PipelineObserver;
 import com.chavaillaz.pipeline.observer.RunObservation;
@@ -113,11 +116,6 @@ public final class MicrometerObserver implements PipelineObserver {
         return outcome.name().toLowerCase(Locale.ROOT);
     }
 
-    private static ObservationScope open(Observation observation) {
-        Observation.Scope scope = observation.openScope();
-        return scope::close;
-    }
-
     private static void putAttributes(Observation observation, Map<String, @Nullable Object> attributes) {
         attributes.forEach((key, value) -> {
             if (value != null) {
@@ -132,6 +130,48 @@ public final class MicrometerObserver implements PipelineObserver {
         } catch (RuntimeException error) {
             return "<" + error.getClass().getSimpleName() + ">";
         }
+    }
+
+    /**
+     * An observation made current, and its span with it when the application has a tracing bridge. A call may put a
+     * span of its own in the context of OpenTelemetry without the registry knowing, so that both are looked at.
+     */
+    private final class ObservedScope implements OrderedScope {
+
+        private final @Nullable Observation before = registry.getCurrentObservation();
+        private final @Nullable Object contextBefore = OpenTelemetryContext.current();
+        private final Observation.Scope scope;
+        private final Observation.@Nullable Scope current;
+        private final @Nullable Object context;
+
+        private ObservedScope(Observation observation) {
+            scope = observation.openScope();
+            current = registry.getCurrentObservationScope();
+            context = OpenTelemetryContext.current();
+        }
+
+        @Override
+        public void close() {
+            scope.close();
+        }
+
+        @Override
+        public boolean isInnermost() {
+            return registry.getCurrentObservationScope() == current && OpenTelemetryContext.current() == context;
+        }
+
+        @Override
+        public ObservationScope outside() {
+            Observation observation = before != null ? before : new NullObservation(registry).start();
+            Observation.Scope outside = observation.openScope();
+            // The span current before may be one of no observation, such as the one of a server
+            ObservationScope restored = OpenTelemetryContext.makeCurrent(contextBefore);
+            return () -> {
+                restored.close();
+                outside.close();
+            };
+        }
+
     }
 
     /**
@@ -163,7 +203,7 @@ public final class MicrometerObserver implements PipelineObserver {
 
         @Override
         public ObservationScope makeCurrent() {
-            return open(observation);
+            return new ObservedScope(observation);
         }
 
         @Override
@@ -190,7 +230,7 @@ public final class MicrometerObserver implements PipelineObserver {
     /**
      * The observation of a step.
      */
-    private static final class StepObserved implements StepObservation {
+    private final class StepObserved implements StepObservation {
 
         private final Observation observation;
 
@@ -200,7 +240,7 @@ public final class MicrometerObserver implements PipelineObserver {
 
         @Override
         public ObservationScope makeCurrent() {
-            return open(observation);
+            return new ObservedScope(observation);
         }
 
         @Override

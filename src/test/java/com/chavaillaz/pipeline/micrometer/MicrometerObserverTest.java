@@ -2,7 +2,12 @@ package com.chavaillaz.pipeline.micrometer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -13,21 +18,38 @@ import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationHandler;
 import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.Scope;
+import io.opentelemetry.sdk.testing.junit5.OpenTelemetryExtension;
+import org.apache.logging.log4j.Level;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import reactor.core.publisher.Hooks;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.test.StepVerifier;
 
+import com.chavaillaz.pipeline.LogCapture;
 import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.StepContext;
+import com.chavaillaz.pipeline.observer.PipelineObserver;
+import com.chavaillaz.pipeline.opentelemetry.OpenTelemetryObserver;
 import com.chavaillaz.pipeline.reactor.ReactorPipeline;
 
 @DisplayName("Micrometer observer")
 class MicrometerObserverTest {
+
+    @RegisterExtension
+    static final OpenTelemetryExtension OTEL = OpenTelemetryExtension.create();
+
+    @RegisterExtension
+    final LogCapture logs = new LogCapture();
 
     final Recorder recorder = new Recorder();
     final ObservationRegistry registry = ObservationRegistry.create();
@@ -206,6 +228,125 @@ class MicrometerObserverTest {
             Hooks.disableAutomaticContextPropagation();
             accessor.setObservationRegistry(global);
         }
+    }
+
+    @Test
+    @DisplayName("Leaves no observation on the thread of steps emitting at once through Reactor, without any warning")
+    void leavesNoObservationBehind() {
+        ObservationThreadLocalAccessor accessor = ObservationThreadLocalAccessor.getInstance();
+        ObservationRegistry global = accessor.getObservationRegistry();
+        accessor.setObservationRegistry(registry);
+        Hooks.enableAutomaticContextPropagation();
+        try {
+            ReactorPipeline<String, String> nested = ReactorPipeline.<String>builder("nested")
+                    .options(options(MicrometerObserver.of(registry)))
+                    .map("trim", String::trim)
+                    .flatMap("lookup", value -> Mono.<String>create(sink -> Observation
+                            .createNotStarted("call", registry)
+                            .observe(() -> sink.success(value))))
+                    .build();
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("reactive")
+                    .options(options(MicrometerObserver.of(registry)))
+                    .pipeline("validate", nested)
+                    .step("persist", value -> Mono.empty())
+                    .build();
+
+            StepVerifier.create(pipeline.run("value")).expectNext("value").verifyComplete();
+
+            assertThat(registry.getCurrentObservationScope()).isNull();
+            assertThat(logs.events(ObservationThreadLocalAccessor.class.getName()))
+                    .filteredOn(event -> event.getLevel().isMoreSpecificThan(Level.WARN))
+                    .isEmpty();
+        } finally {
+            Hooks.disableAutomaticContextPropagation();
+            accessor.setObservationRegistry(global);
+        }
+    }
+
+    @ParameterizedTest(name = "OpenTelemetry observer first: {0}")
+    @ValueSource(booleans = {false, true})
+    @DisplayName("Gives back the span of a server once a call emits within a span of its own, observed or not")
+    void givesBackSpan(boolean openTelemetryFirst) {
+        registry.observationConfig().observationHandler(new Bridge());
+        List<PipelineObserver> observers = new ArrayList<>(List.of(MicrometerObserver.of(registry)));
+        observers.add(openTelemetryFirst ? 0 : 1, OpenTelemetryObserver.of(OTEL.getOpenTelemetry()));
+        PipelineOptions.Builder options = PipelineOptions.builder().summaryWriter(report -> {
+        });
+        observers.forEach(options::observer);
+        List<Span> after = new CopyOnWriteArrayList<>();
+        ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("reactive")
+                .options(options.build())
+                .body((input, run) -> Mono.<String>create(sink -> Observation
+                                .createNotStarted("call", registry)
+                                .observe(() -> sink.success(input)))
+                        .transform(run.step("observed"))
+                        .doOnNext(value -> after.add(Span.current()))
+                        .flatMap(value -> Mono.<String>create(sink -> within("call", () -> sink.success(value)))
+                                .transform(run.step("traced")))
+                        .doOnNext(value -> after.add(Span.current())));
+
+        Span server = within("server", () -> {
+            pipeline.run("value").block();
+            after.add(Span.current());
+        });
+
+        assertThat(after).containsExactly(server, server, server);
+        assertThat(Span.current()).isSameAs(Span.getInvalid());
+        assertThat(registry.getCurrentObservationScope()).isNull();
+    }
+
+    /**
+     * Runs code within a span the registry knows nothing of.
+     */
+    static Span within(String name, Runnable code) {
+        Span span = OTEL.getOpenTelemetry().getTracer("test").spanBuilder(name).startSpan();
+        Scope scope = span.makeCurrent();
+        try {
+            code.run();
+        } finally {
+            scope.close();
+            span.end();
+        }
+        return span;
+    }
+
+    /**
+     * Makes a span current with each observation, as a tracing bridge to OpenTelemetry does.
+     */
+    static final class Bridge implements ObservationHandler<Observation.Context> {
+
+        private final Map<Observation.Context, Deque<Scope>> scopes = new ConcurrentHashMap<>();
+
+        @Override
+        public void onStart(Observation.Context context) {
+            context.put(Span.class, OTEL.getOpenTelemetry().getTracer("bridge")
+                    .spanBuilder(context.getName())
+                    .startSpan());
+        }
+
+        @Override
+        public void onScopeOpened(Observation.Context context) {
+            // An observation doing nothing never starts, and leaves no span current
+            Span span = context.getOrDefault(Span.class, Span.getInvalid());
+            scopes.computeIfAbsent(context, key -> new ArrayDeque<>())
+                    .push(Context.current().with(span).makeCurrent());
+        }
+
+        @Override
+        public void onScopeClosed(Observation.Context context) {
+            scopes.get(context).pop().close();
+        }
+
+        @Override
+        public void onStop(Observation.Context context) {
+            context.<Span>getRequired(Span.class).end();
+        }
+
+        @Override
+        public boolean supportsContext(Observation.Context context) {
+            return true;
+        }
+
     }
 
     /**

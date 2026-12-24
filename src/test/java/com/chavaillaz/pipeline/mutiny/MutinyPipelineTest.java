@@ -449,6 +449,20 @@ class MutinyPipelineTest {
         }
 
         @Test
+        @DisplayName("Passes an item on before its publisher goes on, such as to release it")
+        void passesOnBeforeRelease() {
+            MutinyPipeline<String, Boolean> pipeline = MutinyPipeline.<String>builder("release")
+                    .options(options)
+                    .body((input, run) -> Uni.createFrom().<AtomicBoolean>emitter(emitter -> {
+                        AtomicBoolean open = new AtomicBoolean(true);
+                        emitter.complete(open);
+                        open.set(false);
+                    }).plug(run.step("open")).map(AtomicBoolean::get));
+
+            subscribe(pipeline.run("21")).awaitItem().assertItem(true);
+        }
+
+        @Test
         @DisplayName("Gives a step the context the run is subscribed with")
         void passesContext() {
             Context context = Context.of("tenant", "acme");
