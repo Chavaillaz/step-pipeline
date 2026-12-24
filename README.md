@@ -655,7 +655,7 @@ PipelineOptions options = PipelineOptions.builder()
 - A failure is the error of its observation, and a rejection the event `rejected`, which the meter handler counts as
   `pipeline.step.rejected`.
 - `MicrometerObserver.builder(observationRegistry).stepObservations(false)` observes the runs only, leaving out the
-  observation of each step.
+  observation of each step, whose calls are then made within the one of the run.
 - In a Reactor pipeline, the observation of a step is written into the context of its subscription, where the
   automatic context propagation of Reactor (`Hooks.enableAutomaticContextPropagation()`, which Spring Boot turns on
   with `spring.reactor.context-propagation=auto`) makes it current for the calls of the step.
