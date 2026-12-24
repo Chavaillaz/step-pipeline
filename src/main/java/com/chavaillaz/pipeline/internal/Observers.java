@@ -20,6 +20,9 @@ import com.chavaillaz.pipeline.observer.StepStart;
  */
 final class Observers {
 
+    private static final String CLOSE = "close the scope of an observation";
+    private static final String LEAVE = "leave the scope of an observation";
+
     private static final StepObservation NOOP_STEP = new StepObservation() {
 
         @Override
@@ -94,9 +97,60 @@ final class Observers {
         return () -> {
             for (int i = opened.size() - 1; i >= 0; i--) {
                 ObservationScope scope = opened.get(i);
-                Guard.run("close the scope of an observation", scope::close);
+                Guard.run(CLOSE, scope::close);
             }
         };
+    }
+
+    /**
+     * Leaves a step for a while, for what runs outside of it.
+     *
+     * @param scope The scope its observation made the step current with
+     * @return The scope to close on this same thread to go back to the step
+     */
+    static ObservationScope outside(ObservationScope scope) {
+        return scope instanceof StepScopes scopes ? scopes.outside() : ObservationScope.noop();
+    }
+
+    /**
+     * The scopes the observations of a step made it current with, in the order of their opening.
+     */
+    private record StepScopes(List<StepObservation> observations, List<ObservationScope> opened)
+            implements ObservationScope {
+
+        @Override
+        public void close() {
+            combine(opened).close();
+        }
+
+        /**
+         * Closes the scopes, the last one opened first, to open them again on the way back. When the code of the step
+         * still has a scope open within one of them, this one and those opened before it are left open instead, what
+         * was current before made current again on top. The scope of an observer of the application, which has no way
+         * to do so, is closed all the same.
+         */
+        private ObservationScope outside() {
+            List<ObservationScope> outside = new ArrayList<>(opened.size());
+            boolean innermost = true;
+            for (int i = opened.size() - 1; i >= 0; i--) {
+                int index = i;
+                ObservationScope scope = opened.get(i);
+                if (scope instanceof OrderedScope ordered
+                        && !(innermost && Guard.get(LEAVE, ordered::isInnermost, false))) {
+                    innermost = false;
+                    outside.add(Guard.get(LEAVE, ordered::outside, ObservationScope.noop()));
+                } else {
+                    Guard.run(CLOSE, scope::close);
+                    outside.add(() -> opened.set(index, open(observations.get(index))));
+                }
+            }
+            return combine(outside);
+        }
+
+        private static ObservationScope open(StepObservation observation) {
+            return Guard.get("make the step current", observation::makeCurrent, ObservationScope.noop());
+        }
+
     }
 
     private record CompositeRun(List<RunObservation> observations) implements RunObservation {
@@ -138,9 +192,9 @@ final class Observers {
         public ObservationScope makeCurrent() {
             List<ObservationScope> opened = new ArrayList<>(observations.size());
             for (StepObservation observation : observations) {
-                opened.add(Guard.get("make the step current", observation::makeCurrent, ObservationScope.noop()));
+                opened.add(StepScopes.open(observation));
             }
-            return combine(opened);
+            return new StepScopes(observations, opened);
         }
 
         @Override

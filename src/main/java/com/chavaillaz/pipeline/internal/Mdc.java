@@ -24,9 +24,9 @@ final class Mdc {
      * @param entries The entries, a {@code null} value removing its key
      * @return The scope restoring the values the entries replaced, or removing them
      */
-    static ObservationScope put(Map<String, ? extends @Nullable String> entries) {
+    static Entries put(Map<String, ? extends @Nullable String> entries) {
         if (entries.isEmpty()) {
-            return ObservationScope.noop();
+            return Entries.NONE;
         }
         Map<String, @Nullable String> previous = new LinkedHashMap<>();
         try {
@@ -41,9 +41,9 @@ final class Mdc {
         } catch (RuntimeException error) {
             restore(previous);
             Guard.warn("put the fields of the run in MDC", error);
-            return ObservationScope.noop();
+            return Entries.NONE;
         }
-        return () -> restore(previous);
+        return new Entries(previous);
     }
 
     /**
@@ -72,6 +72,31 @@ final class Mdc {
                 MDC.put(key, value);
             }
         }));
+    }
+
+    /**
+     * Entries put in MDC until closed.
+     *
+     * @param previous The values they replaced, {@code null} for a key they added
+     */
+    record Entries(Map<String, @Nullable String> previous) implements ObservationScope {
+
+        private static final Entries NONE = new Entries(Map.of());
+
+        @Override
+        public void close() {
+            restore(previous);
+        }
+
+        /**
+         * Puts the values the entries replaced again for a while.
+         *
+         * @return The scope giving back the values the entries have now
+         */
+        ObservationScope outside() {
+            return put(previous);
+        }
+
     }
 
 }

@@ -27,6 +27,7 @@ import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepOutcome;
 import com.chavaillaz.pipeline.StepResult;
+import com.chavaillaz.pipeline.internal.OrderedScope;
 import com.chavaillaz.pipeline.observer.ObservationScope;
 import com.chavaillaz.pipeline.observer.PipelineObserver;
 import com.chavaillaz.pipeline.observer.RunObservation;
@@ -143,8 +144,9 @@ public final class OpenTelemetryObserver implements PipelineObserver {
     }
 
     private static ObservationScope current(Context context) {
+        Context before = Context.current();
         Scope scope = context.makeCurrent();
-        return scope::close;
+        return new ContextScope(scope, Context.current(), before);
     }
 
     /**
@@ -178,6 +180,33 @@ public final class OpenTelemetryObserver implements PipelineObserver {
         } catch (RuntimeException error) {
             return "<" + error.getClass().getSimpleName() + ">";
         }
+    }
+
+    /**
+     * A context made current, which OpenTelemetry leaves on the thread when it is closed while another one is current.
+     *
+     * @param scope   The scope of the context
+     * @param context The context, as OpenTelemetry gives it once current
+     * @param before  The context current before
+     */
+    private record ContextScope(Scope scope, Context context, Context before) implements OrderedScope {
+
+        @Override
+        public void close() {
+            scope.close();
+        }
+
+        @Override
+        public boolean isInnermost() {
+            // Never so under the Java agent, which gives another instance each time: the scope stays open then
+            return context == Context.current();
+        }
+
+        @Override
+        public ObservationScope outside() {
+            return before.makeCurrent()::close;
+        }
+
     }
 
     /**

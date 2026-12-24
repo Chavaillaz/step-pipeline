@@ -18,7 +18,7 @@ public final class SubscriptionScope {
     private final StepRecord record;
     // Set while subscribing or requesting, so that the signals of other threads, or later ones, pass straight on
     private volatile @Nullable Thread active;
-    private @Nullable ObservationScope scope;
+    private StepRecord.@Nullable Scope scope;
 
     /**
      * Creates the scope of a subscription.
@@ -56,20 +56,24 @@ public final class SubscriptionScope {
     }
 
     /**
-     * Passes a signal of the publisher on, outside the step.
+     * Passes a signal of the publisher on, outside the step. The scope of the step is not closed for it, as the
+     * publisher may emit from within a scope of its own, such as the one of the span of a call, still to be closed.
      *
      * @param signal The code passing the signal on to the next operators
      */
     public void signal(Runnable signal) {
-        if (active != Thread.currentThread() || scope == null) {
+        StepRecord.Scope open = active == Thread.currentThread() ? scope : null;
+        if (open == null) {
             signal.run();
             return;
         }
-        leave();
+        ObservationScope outside = open.outside();
+        scope = null;
         try {
             signal.run();
         } finally {
-            scope = record.enter();
+            scope = open;
+            outside.close();
         }
     }
 
