@@ -37,6 +37,7 @@ import reactor.core.scheduler.Schedulers;
 import reactor.test.StepVerifier;
 
 import com.chavaillaz.pipeline.Endless;
+import com.chavaillaz.pipeline.EndlessException;
 import com.chavaillaz.pipeline.LogCapture;
 import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
@@ -168,6 +169,25 @@ class MicrometerObserverTest {
 
         assertThat(detail(recorder.stopped("lookup"), "customer")).isEqualTo("<StackOverflowError>");
         assertThat(detail(recorder.stopped("endless"), "order")).isEqualTo("null");
+    }
+
+    @Test
+    @DisplayName("Ends the observations of a step and of its run failing with an exception their handler cannot read")
+    void survivesEndlessException() {
+        ErrorReader reader = new ErrorReader(new ArrayList<>());
+        registry.observationConfig().observationHandler(reader);
+        Pipeline.<String>builder("unreadable")
+                .options(options(MicrometerObserver.of(registry)))
+                .step("persist", value -> {
+                    throw new EndlessException();
+                })
+                .build()
+                .evaluate("value");
+
+        assertThat(reader.errors()).containsExactly("java.lang.Throwable: EndlessException",
+                "java.lang.Throwable: EndlessException");
+        assertThat(recorder.stopped("persist").getError()).isInstanceOf(EndlessException.class);
+        assertThat(recorder.stopped("unreadable").getError()).isInstanceOf(EndlessException.class);
     }
 
     @Test
@@ -437,6 +457,23 @@ class MicrometerObserverTest {
             span.end();
         }
         return span;
+    }
+
+    /**
+     * Reads the error of an observation as text, as a tracing bridge does for its span.
+     */
+    record ErrorReader(List<String> errors) implements ObservationHandler<Observation.Context> {
+
+        @Override
+        public void onError(Observation.Context context) {
+            errors.add(String.valueOf(context.getError()));
+        }
+
+        @Override
+        public boolean supportsContext(Observation.Context context) {
+            return true;
+        }
+
     }
 
     /**

@@ -13,6 +13,7 @@ import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 
+import com.chavaillaz.pipeline.internal.Results;
 import com.chavaillaz.pipeline.internal.SummaryText;
 
 /**
@@ -146,14 +147,7 @@ public record RunReport(
     }
 
     private static boolean causes(@Nullable Throwable error, Throwable cause) {
-        // Bounded, as a chain of causes can loop back on itself
-        Throwable current = error;
-        for (int depth = 0; current != null && depth < 64; depth++, current = current.getCause()) {
-            if (current == cause) {
-                return true;
-            }
-        }
-        return false;
+        return error != null && Results.chainOf(error).stream().anyMatch(current -> current == cause);
     }
 
 }

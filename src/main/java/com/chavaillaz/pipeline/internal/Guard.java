@@ -79,7 +79,7 @@ public final class Guard {
     public static void warn(String what, Throwable error) {
         rethrowUnrecoverable(error);
         try {
-            log.warn("Could not {}", what, error);
+            log.warn("Could not {}", what, Results.readable(error));
         } catch (Throwable ignored) {
             // The logging itself failing leaves nothing else to report it with
         }

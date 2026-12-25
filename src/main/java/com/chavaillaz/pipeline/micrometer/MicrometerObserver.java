@@ -18,6 +18,7 @@ import com.chavaillaz.pipeline.StepResult;
 import com.chavaillaz.pipeline.internal.Guard;
 import com.chavaillaz.pipeline.internal.OpenTelemetryContext;
 import com.chavaillaz.pipeline.internal.OrderedScope;
+import com.chavaillaz.pipeline.internal.Results;
 import com.chavaillaz.pipeline.observer.ObservationScope;
 import com.chavaillaz.pipeline.observer.PipelineObserver;
 import com.chavaillaz.pipeline.observer.RunObservation;
@@ -127,6 +128,21 @@ public final class MicrometerObserver implements PipelineObserver {
     }
 
     /**
+     * Gives an exception to its observation, which ends all the same when a handler fails on it. The handlers are
+     * given one they can read, such as the one of a tracing bridge, which writes it on a span.
+     */
+    private static void putError(Observation observation, Throwable error) {
+        Guard.run("give an exception to its observation", () -> {
+            Throwable readable = Results.readable(error);
+            observation.error(readable);
+            if (readable != error) {
+                // The meter handler takes the type of the exception itself, once the observation ends
+                observation.getContext().setError(error);
+            }
+        });
+    }
+
+    /**
      * An observation made current, and its span with it when the application has a tracing bridge. A call may put a
      * span of its own in the context of OpenTelemetry without the registry knowing, so that both are looked at.
      */
@@ -221,7 +237,7 @@ public final class MicrometerObserver implements PipelineObserver {
             }
             Throwable error = report.error();
             if (report.outcome() == Outcome.FAILED && error != null) {
-                observation.error(error);
+                putError(observation, error);
             }
             observation.stop();
         }
@@ -259,7 +275,7 @@ public final class MicrometerObserver implements PipelineObserver {
             }
             Throwable error = result.error();
             if (result.outcome() == StepOutcome.FAILED && error != null) {
-                observation.error(error);
+                putError(observation, error);
             } else if (result.outcome() == StepOutcome.REJECTED) {
                 observation.event(Observation.Event.of("rejected"));
             }

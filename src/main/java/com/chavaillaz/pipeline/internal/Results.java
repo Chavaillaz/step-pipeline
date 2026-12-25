@@ -1,8 +1,15 @@
 package com.chavaillaz.pipeline.internal;
 
+import static java.util.Objects.requireNonNull;
+import static java.util.Objects.requireNonNullElse;
+
+import java.io.PrintWriter;
+import java.io.Writer;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 
@@ -81,7 +88,7 @@ public final class Results {
      * @return The description, such as {@code SocketTimeoutException: Read timed out}
      */
     public static String describe(Throwable error) {
-        String message = messageOf(error);
+        String message = read(error::getMessage);
         String type = error.getClass().getSimpleName();
         if (type.isEmpty()) {
             type = error.getClass().getName();
@@ -97,11 +104,53 @@ public final class Results {
      * @return The reason
      */
     public static String reasonOf(Throwable rejection) {
-        if (rejection instanceof RejectedException rejected) {
-            return rejected.reason();
+        String reason = read(rejection instanceof RejectedException rejected
+                ? rejected::reason
+                : rejection::getMessage);
+        return reason != null ? reason : describe(rejection);
+    }
+
+    /**
+     * Gives an exception that a logger or a tracer can read, as they take its texts and those of its causes from the
+     * code of these exceptions: the one given or, when that code fails, one made of the description and the stack
+     * trace of each.
+     *
+     * @param error The exception
+     * @return The exception to give them
+     */
+    public static Throwable readable(Throwable error) {
+        List<Throwable> chain = chainOf(error);
+        try (PrintWriter nowhere = new PrintWriter(Writer.nullWriter())) {
+            // Some read the message of each exception, others print the whole
+            chain.forEach(each -> nowhere.println(each.getMessage()));
+            error.printStackTrace(nowhere);
+            return error;
+        } catch (Throwable failing) {
+            Guard.rethrowUnrecoverable(failing);
+            Throwable described = null;
+            for (Throwable each : chain.reversed()) {
+                described = new Throwable(describe(each), described);
+                described.setStackTrace(requireNonNullElse(read(each::getStackTrace), new StackTraceElement[0]));
+            }
+            return requireNonNull(described);
         }
-        String message = messageOf(rejection);
-        return message != null ? message : describe(rejection);
+    }
+
+    /**
+     * Gives an exception and its causes, up to the one whose code fails to give the next.
+     *
+     * @param error The exception
+     * @return The exceptions, each followed by its cause
+     */
+    public static List<Throwable> chainOf(Throwable error) {
+        List<Throwable> chain = new ArrayList<>();
+        Throwable current = error;
+        // Bounded, as a chain of causes can loop back on itself
+        while (current != null && chain.size() < 64) {
+            chain.add(current);
+            current = read(current::getCause);
+        }
+        return chain;
     }
 
     /**
@@ -136,10 +185,14 @@ public final class Results {
         return reasons.isEmpty() ? null : String.join("; ", reasons);
     }
 
-    private static @Nullable String messageOf(Throwable error) {
+    /**
+     * Reads what an exception says of itself, which its own code gives, and may fail to.
+     */
+    private static <T> @Nullable T read(Supplier<? extends @Nullable T> given) {
         try {
-            return error.getMessage();
-        } catch (RuntimeException failing) {
+            return given.get();
+        } catch (Throwable failing) {
+            Guard.rethrowUnrecoverable(failing);
             return null;
         }
     }

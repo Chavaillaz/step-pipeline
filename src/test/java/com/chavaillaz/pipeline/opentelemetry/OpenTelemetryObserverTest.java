@@ -5,6 +5,7 @@ import static io.opentelemetry.api.common.AttributeKey.doubleKey;
 import static io.opentelemetry.api.common.AttributeKey.longKey;
 import static io.opentelemetry.api.common.AttributeKey.stringKey;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.util.List;
@@ -33,6 +34,7 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import com.chavaillaz.pipeline.Endless;
+import com.chavaillaz.pipeline.EndlessException;
 import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
@@ -274,6 +276,28 @@ class OpenTelemetryObserverTest {
         assertThat(run.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
         assertThat(run.getEvents()).extracting(EventData::getName).containsExactly("exception");
         assertThat(run.getAttributes().get(stringKey("source"))).isEqualTo("queue");
+    }
+
+    @Test
+    @DisplayName("Ends the spans of a step and of its run failing with an exception that cannot be read")
+    void survivesEndlessException() {
+        Pipeline.<String>builder("unreadable")
+                .options(options(observer()))
+                .body((input, run) -> {
+                    assertThatThrownBy(() -> run.step("persist", () -> {
+                        throw new EndlessException();
+                    })).isInstanceOf(EndlessException.class);
+                    throw new EndlessException();
+                })
+                .evaluate("value");
+
+        assertThat(List.of(span("persist"), span("unreadable"))).allSatisfy(span -> {
+            assertThat(span.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
+            assertThat(span.getStatus().getDescription()).isEqualTo("EndlessException");
+            assertThat(span.getEvents()).singleElement()
+                    .extracting(event -> event.getAttributes().get(stringKey("exception.message")))
+                    .isEqualTo("EndlessException");
+        });
     }
 
     @Test

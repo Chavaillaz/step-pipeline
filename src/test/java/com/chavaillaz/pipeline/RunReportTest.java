@@ -87,6 +87,28 @@ class RunReportTest {
     }
 
     @Test
+    @DisplayName("Gives the path of the step a run failed at when its exception fails to give a cause")
+    void givesPathWithoutCause() {
+        IllegalStateException thrown = new IllegalStateException("Database down") {
+            @Override
+            public synchronized Throwable getCause() {
+                throw new IllegalStateException("No cause");
+            }
+        };
+        Pipeline<String, String> pipeline = Pipeline.<String>builder("group")
+                .parallel(Runnable::run, group -> group
+                        .step("save", value -> {
+                            throw thrown;
+                        })
+                        .step("send", value -> {
+                            throw new IllegalStateException("Server down");
+                        }))
+                .build();
+
+        assertThat(pipeline.evaluate("value").report().decidingPaths()).containsExactly("save");
+    }
+
+    @Test
     @DisplayName("Gives a failure the path of the step of a nested run it failed at")
     void givesFailedPath() {
         IOException gone = new IOException("disk gone");

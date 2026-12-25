@@ -29,6 +29,7 @@ import com.chavaillaz.pipeline.StepOutcome;
 import com.chavaillaz.pipeline.StepResult;
 import com.chavaillaz.pipeline.internal.Guard;
 import com.chavaillaz.pipeline.internal.OrderedScope;
+import com.chavaillaz.pipeline.internal.Results;
 import com.chavaillaz.pipeline.observer.ObservationScope;
 import com.chavaillaz.pipeline.observer.PipelineObserver;
 import com.chavaillaz.pipeline.observer.RunObservation;
@@ -253,7 +254,7 @@ public final class OpenTelemetryObserver implements PipelineObserver {
             if (report.outcome() == Outcome.FAILED) {
                 // The span of a step failing with the same exception has it already, not one of a step it wraps
                 if (error != null && (!stepSpans || report.steps().stream().noneMatch(step -> step.error() == error))) {
-                    span.recordException(error);
+                    span.recordException(Results.readable(error));
                 }
                 span.setStatus(StatusCode.ERROR, reason != null ? reason : "");
             }
@@ -308,7 +309,7 @@ public final class OpenTelemetryObserver implements PipelineObserver {
             Throwable error = result.error();
             if (result.outcome() == StepOutcome.FAILED) {
                 if (error != null) {
-                    span.recordException(error);
+                    span.recordException(Results.readable(error));
                 }
                 span.setStatus(StatusCode.ERROR, reason != null ? reason : "");
             } else if (result.outcome() == StepOutcome.REJECTED) {
