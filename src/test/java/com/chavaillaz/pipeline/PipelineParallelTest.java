@@ -569,7 +569,7 @@ class PipelineParallelTest {
             // The guard of the condition rethrows an error the JVM cannot recover from, out of the task of the step
             PipelineOptions fatal = options.toBuilder().rejectOn(error -> {
                 if (error instanceof IllegalStateException) {
-                    throw new StackOverflowError("Too deep");
+                    throw new OutOfMemoryError("Simulated");
                 }
                 return false;
             }).build();
@@ -581,10 +581,10 @@ class PipelineParallelTest {
                             }))
                     .build();
 
-            assertThatThrownBy(() -> pipeline.evaluate("value")).isInstanceOf(StackOverflowError.class);
+            assertThatThrownBy(() -> pipeline.evaluate("value")).isInstanceOf(OutOfMemoryError.class);
             assertThat(writer.single().steps()).singleElement().satisfies(step -> {
                 assertThat(step.outcome()).isEqualTo(FAILED);
-                assertThat(step.error()).isInstanceOf(StackOverflowError.class);
+                assertThat(step.error()).isInstanceOf(OutOfMemoryError.class);
             });
         }
 

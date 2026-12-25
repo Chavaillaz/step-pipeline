@@ -688,6 +688,9 @@ for a writer shared by several tests.
   by `run` excepted.
 - A failure of the summary or of an observer never fails a run: the exception is logged at `WARN` by the logger
   `com.chavaillaz.pipeline.internal.Guard`, and the run ends as it would have.
+- A value whose `toString()` fails, even by overflowing the stack, costs its own place only, where it is written as the
+  exception it failed with, such as `<IllegalStateException: No text>`, or as `[FAILED toString()]` by SLF4J within a
+  note. A key failing so is left out.
 - A run writes one summary, whatever the way it ends, and a step ends once: a step completed and then cancelled stays
   completed.
 

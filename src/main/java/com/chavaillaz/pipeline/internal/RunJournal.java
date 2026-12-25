@@ -416,10 +416,14 @@ public final class RunJournal {
             };
             result = built;
         }
-        if (parent == null) {
-            write(report);
+        try {
+            if (parent == null) {
+                write(report);
+            }
+        } finally {
+            // Whatever the summary fails with, even an error the JVM cannot recover from
+            observation.end(report);
         }
-        observation.end(report);
         return built;
     }
 

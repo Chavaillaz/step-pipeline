@@ -121,7 +121,7 @@ final class SummaryLog {
 
     private static void put(Map<String, String> fields, String name, @Nullable Object value,
                             PipelineOptions options) {
-        fields.put(name, SummaryText.truncate(SummaryText.text(value), options));
+        fields.put(name, SummaryText.truncate(Guard.text(value), options));
     }
 
 }

@@ -15,6 +15,7 @@ import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepOutcome;
 import com.chavaillaz.pipeline.StepResult;
+import com.chavaillaz.pipeline.internal.Guard;
 import com.chavaillaz.pipeline.internal.OpenTelemetryContext;
 import com.chavaillaz.pipeline.internal.OrderedScope;
 import com.chavaillaz.pipeline.observer.ObservationScope;
@@ -120,17 +121,9 @@ public final class MicrometerObserver implements PipelineObserver {
     private static void putAttributes(Observation observation, Map<String, @Nullable Object> attributes) {
         attributes.forEach((key, value) -> {
             if (value != null) {
-                observation.highCardinalityKeyValue(key, text(value));
+                observation.highCardinalityKeyValue(key, Guard.text(value));
             }
         });
-    }
-
-    private static String text(Object value) {
-        try {
-            return String.valueOf(value);
-        } catch (RuntimeException error) {
-            return "<" + error.getClass().getSimpleName() + ">";
-        }
     }
 
     /**

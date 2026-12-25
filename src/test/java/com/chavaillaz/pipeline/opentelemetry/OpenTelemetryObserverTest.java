@@ -32,6 +32,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
+import com.chavaillaz.pipeline.Endless;
 import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
@@ -218,6 +219,24 @@ class OpenTelemetryObserverTest {
         SpanData run = span("checks");
         assertThat(run.getStatus().getStatusCode()).isEqualTo(StatusCode.UNSET);
         assertThat(run.getAttributes().get(stringKey("pipeline.reason"))).isEqualTo("must be positive");
+    }
+
+    @Test
+    @DisplayName("Ends the spans of a step and of its run whose values cannot be written as text")
+    void survivesEndlessValues() {
+        Pipeline.<String>builder("endless")
+                .options(options(observer()))
+                .body((input, run) -> {
+                    run.attribute("order", new Endless());
+                    return run.step("lookup", () -> {
+                        StepContext.current().attribute("customer", new Endless());
+                        return input;
+                    });
+                })
+                .run("value");
+
+        assertThat(span("lookup").getAttributes().get(stringKey("customer"))).isEqualTo("<StackOverflowError>");
+        assertThat(span("endless").getAttributes().get(stringKey("order"))).isEqualTo("<StackOverflowError>");
     }
 
     @Test

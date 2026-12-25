@@ -13,6 +13,7 @@ import reactor.core.publisher.Operators;
 import reactor.util.context.Context;
 
 import com.chavaillaz.pipeline.StepOutcome;
+import com.chavaillaz.pipeline.internal.Guard;
 import com.chavaillaz.pipeline.internal.RunJournal;
 import com.chavaillaz.pipeline.internal.StepKind;
 import com.chavaillaz.pipeline.internal.StepRecord;
@@ -121,7 +122,9 @@ final class ReactorSteps {
     private static Context withEntries(Context context, Map<Object, Object> entries) {
         Context written = context;
         for (Map.Entry<Object, Object> entry : entries.entrySet()) {
-            written = written.put(entry.getKey(), entry.getValue());
+            Context before = written;
+            written = Guard.get("write the context of the step",
+                    () -> before.put(entry.getKey(), entry.getValue()), before);
         }
         return written;
     }
