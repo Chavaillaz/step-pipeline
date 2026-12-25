@@ -690,7 +690,7 @@ for a writer shared by several tests.
   `com.chavaillaz.pipeline.internal.Guard`, and the run ends as it would have.
 - A value whose `toString()` fails, even by overflowing the stack, costs its own place only, where it is written as the
   exception it failed with, such as `<IllegalStateException: No text>`, or as `[FAILED toString()]` by SLF4J within a
-  note. A key failing so is left out.
+  note. A key failing so is left out, and an exception failing to give its message is described by its type.
 - A run writes one summary, whatever the way it ends, and a step ends once: a step completed and then cancelled stays
   completed.
 

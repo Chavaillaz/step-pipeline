@@ -710,6 +710,46 @@ class SummaryTest {
         }
 
         @Test
+        @DisplayName("Logs an exception and its causes as described when the message or the text of one cannot be read")
+        void describesUnreadableException() {
+            IllegalStateException textless = new IllegalStateException("No row") {
+                @Override
+                public String toString() {
+                    throw new IllegalStateException("No text");
+                }
+            };
+            IllegalStateException thrown = new IllegalStateException("Not saved", textless);
+            IllegalStateException messageless = new IllegalStateException() {
+                @Override
+                public String getMessage() {
+                    throw new IllegalStateException("No message");
+                }
+
+                @Override
+                public String toString() {
+                    return "Observer down";
+                }
+            };
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("unreadable")
+                    .options(PipelineOptions.builder().observer(run -> {
+                        throw messageless;
+                    }).build())
+                    .step("persist", value -> {
+                        throw thrown;
+                    })
+                    .build();
+
+            pipeline.evaluate("value");
+
+            Throwable logged = logs.single("com.chavaillaz.pipeline.unreadable").getThrown();
+            assertThat(logged.toString()).isEqualTo("java.lang.Throwable: IllegalStateException: Not saved");
+            assertThat(logged.getStackTrace()).isEqualTo(thrown.getStackTrace());
+            assertThat(logged.getCause()).hasMessage(textless.getClass().getName() + ": No row");
+            assertThat(logs.single("com.chavaillaz.pipeline.internal.Guard").getThrown())
+                    .hasMessage(messageless.getClass().getName());
+        }
+
+        @Test
         @DisplayName("Logs the summary as written, braces and backslashes included")
         void logsAsWritten() {
             Pipeline<String, String> pipeline = Pipeline.<String>builder("braces")

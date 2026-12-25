@@ -48,7 +48,7 @@ final class SummaryLog {
             Throwable error = report.error();
             if (report.outcome() == Outcome.FAILED && error != null) {
                 // The stack trace goes in the same event, a rejection carrying none
-                event = event.setCause(error);
+                event = event.setCause(Results.readable(error));
             }
             // An argument rather than the pattern, whose {} the backend would take for a placeholder
             event.log("{}", message);

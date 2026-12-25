@@ -34,6 +34,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import com.chavaillaz.pipeline.EndlessException;
 import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Note;
 import com.chavaillaz.pipeline.Outcome;
@@ -374,6 +375,40 @@ class FuturePipelineTest {
                     .containsExactly(Outcome.FAILED, Outcome.FAILED, Outcome.FAILED);
             assertThat(outcomes(writer.reports().get(0))).containsExactly(tuple("deep", FAILED));
             assertThat(outcomes(writer.reports().get(1))).containsExactly(tuple("alert", FAILED));
+        }
+
+        @Test
+        @DisplayName("Completes a run failing with an exception that a dependent stage cannot wrap, as it writes it")
+        void completesEndlessException() {
+            EndlessException thrown = new EndlessException();
+            CompletableFuture<Void> late = new CompletableFuture<>();
+            FuturePipeline<String, String> step = FuturePipeline.<String>builder("step")
+                    .options(options)
+                    .step("persist", value -> late)
+                    .step("notify", value -> completedFuture(null))
+                    .build();
+            FuturePipeline<String, String> condition = FuturePipeline.<String>builder("condition")
+                    .options(options)
+                    .step("alert", value -> completedFuture(null))
+                    .when(value -> {
+                        throw thrown;
+                    })
+                    .build();
+            FuturePipeline<String, Boolean> body = FuturePipeline.<String>builder("body")
+                    .options(options)
+                    .body((input, run) -> run.check("open", () -> {
+                        throw thrown;
+                    }, "must be open"));
+
+            CompletableFuture<PipelineResult<String>> stepRun = step.evaluate("value");
+            late.completeExceptionally(thrown);
+
+            assertThat(stepRun).isCompletedWithValueMatching(result -> result.report().error() == thrown);
+            assertThat(outcomes(writer.single())).containsExactly(tuple("persist", FAILED), tuple("notify", NOT_RUN));
+            assertThat(condition.evaluate("value"))
+                    .isCompletedWithValueMatching(result -> result.report().error() == thrown);
+            assertThat(body.evaluate("value"))
+                    .isCompletedWithValueMatching(result -> result.report().error() == thrown);
         }
 
         @Test

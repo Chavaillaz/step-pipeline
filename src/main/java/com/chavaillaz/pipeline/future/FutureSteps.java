@@ -1,12 +1,15 @@
 package com.chavaillaz.pipeline.future;
 
 import static java.util.Objects.requireNonNull;
+import static java.util.concurrent.CompletableFuture.completedFuture;
 import static java.util.concurrent.CompletableFuture.failedFuture;
 
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
 
@@ -63,7 +66,7 @@ final class FutureSteps {
             scope.close();
         }
         CompletableFuture<T> recorded = new CompletableFuture<>();
-        stage.whenComplete((value, failure) -> {
+        whenEnded(stage, (value, failure) -> {
             try {
                 if (failure == null) {
                     record.succeed();
@@ -87,6 +90,47 @@ final class FutureSteps {
     }
 
     /**
+     * Calls back once a stage ended, as {@code whenComplete} does, but without the stage that method gives: it would
+     * wrap the exception by writing it as text, and throw when the code of the exception fails.
+     *
+     * @param stage    The stage
+     * @param callback The callback, given the value of the stage or the exception it completed with
+     * @param <T>      The type of the value of the stage
+     */
+    static <T extends @Nullable Object> void whenEnded(CompletionStage<T> stage,
+                                                       BiConsumer<? super T, ? super @Nullable Throwable> callback) {
+        stage.handle((value, failure) -> {
+            callback.accept(value, failure);
+            return null;
+        });
+    }
+
+    /**
+     * Gives a stage ending as another one does, whose exception the stages depending on it {@link #failed(Throwable)
+     * pass on as it is}.
+     *
+     * @param stage The stage
+     * @param <T>   The type of the value of the stage
+     * @return The stage ending with it
+     */
+    static <T extends @Nullable Object> CompletableFuture<T> passedOn(CompletableFuture<T> stage) {
+        return stage.handle((value, error) -> error == null ? completedFuture(value) : FutureSteps.<T>failed(error))
+                .thenCompose(Function.identity());
+    }
+
+    /**
+     * Gives a stage failing with an exception which the stages depending on it pass on as it is, rather than wrap it:
+     * an exception that fails to be written as text would leave them, and the run, pending.
+     *
+     * @param error The exception
+     * @param <T>   The type of the value of the stage
+     * @return The stage, whose exception {@link #unwrap(Throwable)} gives back
+     */
+    static <T extends @Nullable Object> CompletableFuture<T> failed(Throwable error) {
+        return failedFuture(error instanceof CompletionException ? error : new CompletionException(null, error));
+    }
+
+    /**
      * Gives the exception a stage failed with, rather than the {@link CompletionException} a dependent stage wraps
      * it in.
      *
@@ -94,8 +138,8 @@ final class FutureSteps {
      * @return The exception it carries
      */
     static Throwable unwrap(Throwable error) {
-        Throwable cause = error.getCause();
-        return error instanceof CompletionException && cause != null ? cause : error;
+        Throwable cause = error instanceof CompletionException ? error.getCause() : null;
+        return cause != null ? cause : error;
     }
 
     /**

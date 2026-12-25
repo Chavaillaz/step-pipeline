@@ -157,7 +157,7 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
         } finally {
             scope.close();
         }
-        execution.whenComplete((value, failure) -> {
+        FutureSteps.whenEnded(execution, (value, failure) -> {
             try {
                 completion.accept(failure == null
                         ? journal.completeWith(value)
@@ -194,7 +194,7 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
                 record.end(error);
                 return record.outcome() == StepOutcome.REJECTED && record.continuesRun()
                         ? completedFuture(value)
-                        : failedFuture(error);
+                        : FutureSteps.failed(error);
             }
             if (!applies) {
                 journal.skip(step.name());
@@ -203,7 +203,8 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
         }
         CompletableFuture<@Nullable Object> recorded = FutureSteps.record(journal, step.name(), step.kind(),
                 record -> step.action().apply(value, record));
-        return step.kind() == StepKind.TRANSFORM ? recorded : recorded.thenApply(ignored -> value);
+        CompletableFuture<@Nullable Object> ended = FutureSteps.passedOn(recorded);
+        return step.kind() == StepKind.TRANSFORM ? ended : ended.thenApply(ignored -> value);
     }
 
     /**
