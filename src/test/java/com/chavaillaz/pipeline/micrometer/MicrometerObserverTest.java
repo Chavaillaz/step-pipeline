@@ -36,6 +36,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.test.StepVerifier;
 
+import com.chavaillaz.pipeline.Endless;
 import com.chavaillaz.pipeline.LogCapture;
 import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
@@ -143,6 +144,30 @@ class MicrometerObserverTest {
                 .filter(context -> "outcomes".equals(context.getContextualName()))
                 .map(Observation.Context::getError))
                 .containsExactly(null, thrown);
+    }
+
+    @Test
+    @DisplayName("Ends the observations of a step and of its run whose values cannot be written as text")
+    void survivesEndlessValues() {
+        Object missing = new Object() {
+            @Override
+            public String toString() {
+                return null;
+            }
+        };
+        Pipeline.<String>builder("endless")
+                .options(options(MicrometerObserver.of(registry)))
+                .body((input, run) -> {
+                    run.attribute("order", missing);
+                    return run.step("lookup", () -> {
+                        StepContext.current().attribute("customer", new Endless());
+                        return input;
+                    });
+                })
+                .run("value");
+
+        assertThat(detail(recorder.stopped("lookup"), "customer")).isEqualTo("<StackOverflowError>");
+        assertThat(detail(recorder.stopped("endless"), "order")).isEqualTo("null");
     }
 
     @Test

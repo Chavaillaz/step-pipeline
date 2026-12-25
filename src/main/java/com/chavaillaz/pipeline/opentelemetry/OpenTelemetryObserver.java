@@ -27,6 +27,7 @@ import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepOutcome;
 import com.chavaillaz.pipeline.StepResult;
+import com.chavaillaz.pipeline.internal.Guard;
 import com.chavaillaz.pipeline.internal.OrderedScope;
 import com.chavaillaz.pipeline.observer.ObservationScope;
 import com.chavaillaz.pipeline.observer.PipelineObserver;
@@ -170,15 +171,7 @@ public final class OpenTelemetryObserver implements PipelineObserver {
             case Byte number -> attributes.put(key, number.longValue());
             case Double number -> attributes.put(key, number);
             case Float number -> attributes.put(key, number.doubleValue());
-            default -> attributes.put(key, text(value));
-        }
-    }
-
-    private static String text(Object value) {
-        try {
-            return String.valueOf(value);
-        } catch (RuntimeException error) {
-            return "<" + error.getClass().getSimpleName() + ">";
+            default -> attributes.put(key, Guard.text(value));
         }
     }
 

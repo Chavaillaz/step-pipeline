@@ -201,7 +201,7 @@ final class Observers {
         public Map<Object, Object> contextEntries() {
             Map<Object, Object> entries = new LinkedHashMap<>();
             for (StepObservation observation : observations) {
-                entries.putAll(Guard.get("give the context of the step", observation::contextEntries, Map.of()));
+                Guard.run("give the context of the step", () -> entries.putAll(observation.contextEntries()));
             }
             return entries;
         }

@@ -20,6 +20,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 
+import com.chavaillaz.pipeline.Endless;
 import com.chavaillaz.pipeline.LogCapture;
 import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Outcome;
@@ -392,6 +393,32 @@ class SummaryTest {
 
             assertThat(logs.message("com.chavaillaz.pipeline.failing-value"))
                     .contains("(broken=<IllegalStateException: No text>)");
+        }
+
+        @Test
+        @DisplayName("Writes a value whose text overflows the stack, or is null, in its own place only")
+        void writesEndlessValue() {
+            Object missing = new Object() {
+                @Override
+                public String toString() {
+                    return null;
+                }
+            };
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("endless-value")
+                    .options(PipelineOptions.builder().ticker(ticker).build())
+                    .step("lookup", value -> StepContext.current()
+                            .attribute("endless", new Endless())
+                            .attribute("missing", missing)
+                            .attribute("customer", "C-42"))
+                    .build();
+
+            assertThat(pipeline.run("value")).isEqualTo("value");
+
+            assertThat(logs.message("com.chavaillaz.pipeline.endless-value"))
+                    .contains("(endless=<StackOverflowError>, missing=null, customer=C-42)");
+            assertThat(logs.fields("com.chavaillaz.pipeline.endless-value"))
+                    .containsEntry("pipeline.endless", "<StackOverflowError>")
+                    .containsEntry("pipeline.missing", "null");
         }
 
     }

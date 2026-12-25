@@ -141,6 +141,21 @@ class PipelineTest {
         }
 
         @Test
+        @DisplayName("Runs without key when the text of the one given overflows the stack")
+        void runsWithoutEndlessKey() {
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("unkeyed")
+                    .options(options)
+                    .key(value -> new Endless())
+                    .body((input, run) -> {
+                        run.key(new Endless());
+                        return input;
+                    });
+
+            assertThat(pipeline.run("value")).isEqualTo("value");
+            assertThat(writer.single().key()).isNull();
+        }
+
+        @Test
         @DisplayName("Records a run per input, the pipeline being reusable")
         void recordsEachRun() {
             Pipeline<String, Integer> pipeline = Pipeline.<String>builder("reused")

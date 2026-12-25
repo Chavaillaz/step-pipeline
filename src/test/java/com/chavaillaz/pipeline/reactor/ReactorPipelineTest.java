@@ -40,6 +40,7 @@ import reactor.core.scheduler.Schedulers;
 import reactor.test.StepVerifier;
 import reactor.util.context.Context;
 
+import com.chavaillaz.pipeline.Endless;
 import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Note;
 import com.chavaillaz.pipeline.Outcome;
@@ -517,6 +518,22 @@ class ReactorPipelineTest {
     @Nested
     @DisplayName("Body")
     class Body {
+
+        @Test
+        @DisplayName("Signals the end of a run on another thread, where the text of its key overflows the stack")
+        void signalsWithoutEndlessKey() {
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("unkeyed")
+                    .options(options)
+                    .body((input, run) -> Mono.just(input)
+                            .publishOn(Schedulers.parallel())
+                            .doOnNext(value -> run.key(new Endless())));
+
+            StepVerifier.create(pipeline.run("value"))
+                    .expectNext("value")
+                    .expectComplete()
+                    .verify(Duration.ofSeconds(5));
+            assertThat(writer.single().key()).isNull();
+        }
 
         @Test
         @DisplayName("Leaves the code after a step out of it, even when the step emits at once")

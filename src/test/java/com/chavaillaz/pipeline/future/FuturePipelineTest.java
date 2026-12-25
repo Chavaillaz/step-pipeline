@@ -382,7 +382,7 @@ class FuturePipelineTest {
             // The guard of the condition rethrows an error the JVM cannot recover from, out of the callbacks
             PipelineOptions fatal = options.toBuilder().rejectOn(error -> {
                 if (error instanceof IllegalStateException) {
-                    throw new StackOverflowError("Too deep");
+                    throw new OutOfMemoryError("Simulated");
                 }
                 return false;
             }).build();
@@ -399,8 +399,8 @@ class FuturePipelineTest {
 
             assertThat(stepRun).isCompletedExceptionally();
             assertThat(bodyRun).isCompletedExceptionally();
-            assertThat(failure(stepRun)).isInstanceOf(StackOverflowError.class);
-            assertThat(failure(bodyRun)).isInstanceOf(StackOverflowError.class);
+            assertThat(failure(stepRun)).isInstanceOf(OutOfMemoryError.class);
+            assertThat(failure(bodyRun)).isInstanceOf(OutOfMemoryError.class);
         }
 
         @Test
