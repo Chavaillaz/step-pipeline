@@ -638,8 +638,8 @@ of the one of its run, both named after what they run:
 - A synchronous step is current while it runs, so that the instrumentation of the calls it makes gives them spans
   children of its own. In a Reactor pipeline, the span of a step is written into the context of its subscription for
   the [Reactor instrumentation](https://github.com/open-telemetry/opentelemetry-java-instrumentation/tree/main/instrumentation/reactor)
-  of OpenTelemetry, when the application has it. The span of a run takes for parent the one current on the thread
-  subscribing to it, not one found only in the context of the subscription.
+  of OpenTelemetry, when the application has it, under the Java agent as without it. The span of a run takes for parent
+  the one current on the thread subscribing to it, not one found only in the context of the subscription.
 
 `MicrometerObserver` gives each run the observation `pipeline.run`, and each step the observation `pipeline.step`,
 child of the one of its run, for the handlers of the application, such as its timers and its tracing bridge:

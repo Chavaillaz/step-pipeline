@@ -8,7 +8,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
+import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -520,10 +523,59 @@ class OpenTelemetryObserverTest {
 
             assertThat(parentOfNested.get()).isEqualTo(span("call").getSpanContext());
             assertThat(span("nested").getParentSpanId()).isEqualTo(span("call").getSpanId());
-            assertThat(ReactorContextKey.entries(Context.root())).hasSize(1);
         } finally {
             operator.resetOnEachOperator();
         }
+    }
+
+    @Test
+    @DisplayName("Gives the entries the Reactor instrumentation stores for a context")
+    void givesStoredEntries() {
+        Context context = Context.root().with(tracer().spanBuilder("step").startSpan());
+        Map<Object, Object> stored = new HashMap<>();
+        ContextPropagationOperator.storeOpenTelemetryContext(reactor.util.context.Context.empty(), context)
+                .forEach(stored::put);
+
+        assertThat(ReactorInstrumentation.entries(context)).isEqualTo(stored).containsValue(context);
+    }
+
+    @Test
+    @DisplayName("Gives the context of the Java agent rather than the one of the step, once the agent stores its own")
+    void givesAgentEntries() throws ReflectiveOperationException {
+        Method store = AgentOperator.class
+                .getMethod("storeOpenTelemetryContext", reactor.util.context.Context.class, Context.class);
+
+        assertThat(ReactorInstrumentation.entries(store, Context.root()))
+                .isEqualTo(Map.of("agent", new AgentContext(Context.root())));
+    }
+
+    /**
+     * Stores a context as the operator of the instrumentation does once the Java agent changed it: under a key of the
+     * agent, and as the context of the agent.
+     */
+    public static final class AgentOperator {
+
+        private AgentOperator() {
+        }
+
+        /**
+         * Stores a context, as the instrumentation declares it.
+         *
+         * @param stored  The context of Reactor
+         * @param context The context of the application
+         * @return The context of Reactor with the one of the agent
+         */
+        public static reactor.util.context.Context storeOpenTelemetryContext(reactor.util.context.Context stored,
+                                                                             Context context) {
+            return stored.put("agent", new AgentContext(context));
+        }
+
+    }
+
+    /**
+     * The context the agent keeps for one of the application, of a type of its own.
+     */
+    private record AgentContext(Context context) {
     }
 
 }

@@ -298,7 +298,7 @@ public final class OpenTelemetryObserver implements PipelineObserver {
 
         @Override
         public Map<Object, Object> contextEntries() {
-            return ReactorContextKey.entries(context);
+            return ReactorInstrumentation.entries(context);
         }
 
         @Override
