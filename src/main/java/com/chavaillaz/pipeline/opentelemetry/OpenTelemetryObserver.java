@@ -27,7 +27,9 @@ import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepOutcome;
 import com.chavaillaz.pipeline.StepResult;
+import com.chavaillaz.pipeline.internal.Guard;
 import com.chavaillaz.pipeline.internal.OrderedScope;
+import com.chavaillaz.pipeline.internal.Results;
 import com.chavaillaz.pipeline.observer.ObservationScope;
 import com.chavaillaz.pipeline.observer.PipelineObserver;
 import com.chavaillaz.pipeline.observer.RunObservation;
@@ -170,15 +172,7 @@ public final class OpenTelemetryObserver implements PipelineObserver {
             case Byte number -> attributes.put(key, number.longValue());
             case Double number -> attributes.put(key, number);
             case Float number -> attributes.put(key, number.doubleValue());
-            default -> attributes.put(key, text(value));
-        }
-    }
-
-    private static String text(Object value) {
-        try {
-            return String.valueOf(value);
-        } catch (RuntimeException error) {
-            return "<" + error.getClass().getSimpleName() + ">";
+            default -> attributes.put(key, Guard.text(value));
         }
     }
 
@@ -260,7 +254,7 @@ public final class OpenTelemetryObserver implements PipelineObserver {
             if (report.outcome() == Outcome.FAILED) {
                 // The span of a step failing with the same exception has it already, not one of a step it wraps
                 if (error != null && (!stepSpans || report.steps().stream().noneMatch(step -> step.error() == error))) {
-                    span.recordException(error);
+                    span.recordException(Results.readable(error));
                 }
                 span.setStatus(StatusCode.ERROR, reason != null ? reason : "");
             }
@@ -304,7 +298,7 @@ public final class OpenTelemetryObserver implements PipelineObserver {
 
         @Override
         public Map<Object, Object> contextEntries() {
-            return ReactorContextKey.entries(context);
+            return ReactorInstrumentation.entries(context);
         }
 
         @Override
@@ -315,7 +309,7 @@ public final class OpenTelemetryObserver implements PipelineObserver {
             Throwable error = result.error();
             if (result.outcome() == StepOutcome.FAILED) {
                 if (error != null) {
-                    span.recordException(error);
+                    span.recordException(Results.readable(error));
                 }
                 span.setStatus(StatusCode.ERROR, reason != null ? reason : "");
             } else if (result.outcome() == StepOutcome.REJECTED) {

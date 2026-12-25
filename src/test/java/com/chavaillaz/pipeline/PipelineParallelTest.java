@@ -481,6 +481,26 @@ class PipelineParallelTest {
         }
 
         @Test
+        @DisplayName("Tests the conditions of a group before any of its steps starts, none seeing what a step did")
+        void testsConditionsFirst() {
+            AtomicBoolean open = new AtomicBoolean(true);
+            // An executor running the steps in turn, so that the first one ends before the next one starts
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("order")
+                    .options(options)
+                    .parallel(Runnable::run, group -> group
+                            .step("reserve", value -> open.set(false))
+                            .step("charge", value -> {
+                            }))
+                    .when(value -> open.get())
+                    .build();
+
+            pipeline.run("value");
+
+            assertThat(outcomes(writer.single())).containsExactly(tuple("reserve", SUCCEEDED),
+                    tuple("charge", SUCCEEDED));
+        }
+
+        @Test
         @DisplayName("Fails the step whose condition fails, the other steps of its group running still")
         void failsCondition() {
             IllegalStateException broken = new IllegalStateException("Broken condition");
@@ -549,7 +569,7 @@ class PipelineParallelTest {
             // The guard of the condition rethrows an error the JVM cannot recover from, out of the task of the step
             PipelineOptions fatal = options.toBuilder().rejectOn(error -> {
                 if (error instanceof IllegalStateException) {
-                    throw new StackOverflowError("Too deep");
+                    throw new OutOfMemoryError("Simulated");
                 }
                 return false;
             }).build();
@@ -561,10 +581,10 @@ class PipelineParallelTest {
                             }))
                     .build();
 
-            assertThatThrownBy(() -> pipeline.evaluate("value")).isInstanceOf(StackOverflowError.class);
+            assertThatThrownBy(() -> pipeline.evaluate("value")).isInstanceOf(OutOfMemoryError.class);
             assertThat(writer.single().steps()).singleElement().satisfies(step -> {
                 assertThat(step.outcome()).isEqualTo(FAILED);
-                assertThat(step.error()).isInstanceOf(StackOverflowError.class);
+                assertThat(step.error()).isInstanceOf(OutOfMemoryError.class);
             });
         }
 
@@ -732,31 +752,26 @@ class PipelineParallelTest {
         }
 
         @Test
-        @DisplayName("Cancels the steps started once a condition is interrupted, the run keeping its interruption")
-        void stopsAtInterruptedCondition() throws Exception {
-            CountDownLatch reserving = new CountDownLatch(1);
-            CountDownLatch interrupted = new CountDownLatch(1);
-            AtomicBoolean notified = new AtomicBoolean();
+        @DisplayName("Starts no step of a group once a condition is interrupted, the run keeping its interruption")
+        void stopsAtInterruptedCondition() {
+            IllegalStateException broken = new IllegalStateException("Broken condition");
+            List<String> ran = new CopyOnWriteArrayList<>();
             Pipeline<String, String> pipeline = Pipeline.<String>builder("checkout")
                     .options(options)
                     .parallel(executor, group -> group
-                            .step("reserve", value -> {
-                                reserving.countDown();
-                                try {
-                                    new CountDownLatch(1).await(TIMEOUT, SECONDS);
-                                } catch (InterruptedException interruption) {
-                                    interrupted.countDown();
-                                    throw interruption;
-                                }
+                            .step("reserve", ran::add)
+                            .step("audit", ran::add)
+                            .when(String::isEmpty)
+                            .step("score", ran::add)
+                            .when(value -> {
+                                throw broken;
                             })
-                            .step("fraud", value -> {
-                            })
+                            .step("fraud", ran::add)
                             .when(value -> {
                                 // As a lookup waiting on its thread does once the thread is interrupted
-                                await(reserving);
                                 throw new InterruptedException("Lookup interrupted");
                             })
-                            .step("notify", value -> notified.set(true)))
+                            .step("notify", ran::add))
                     .build();
 
             PipelineResult<String> result = pipeline.evaluate("value");
@@ -765,10 +780,9 @@ class PipelineParallelTest {
             assertThat(result).isInstanceOfSatisfying(PipelineResult.Failed.class, failed -> assertThat(failed.error())
                     .isInstanceOf(InterruptedException.class)
                     .hasMessage("Lookup interrupted"));
-            assertThat(outcomes(writer.single())).containsExactly(tuple("reserve", CANCELLED),
-                    tuple("fraud", FAILED), tuple("notify", NOT_RUN));
-            await(interrupted);
-            assertThat(notified).isFalse();
+            assertThat(outcomes(writer.single())).containsExactly(tuple("reserve", NOT_RUN), tuple("audit", SKIPPED),
+                    tuple("score", FAILED), tuple("fraud", FAILED), tuple("notify", NOT_RUN));
+            assertThat(ran).isEmpty();
         }
 
         @Test
@@ -852,6 +866,27 @@ class PipelineParallelTest {
 
             assertThatIllegalStateException().isThrownBy(() -> pipeline.run("4")).withMessage("Card refused");
             assertThat(outcomes(writer.single())).containsExactly(tuple("stock", SUCCEEDED), tuple("fraud", FAILED));
+        }
+
+        @Test
+        @DisplayName("Counts the deadline from the start of the steps, once their conditions are tested")
+        void leavesConditionsOut() {
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("checkout")
+                    .options(options)
+                    .parallel(executor, DEADLINE, group -> group
+                            .step("stock", value -> {
+                            })
+                            .step("fraud", value -> {
+                            })
+                            .when(value -> {
+                                Thread.sleep(DEADLINE);
+                                return true;
+                            }))
+                    .build();
+
+            pipeline.evaluate("value");
+
+            assertThat(outcomes(writer.single())).containsExactly(tuple("stock", SUCCEEDED), tuple("fraud", SUCCEEDED));
         }
 
         @Test
@@ -1014,34 +1049,25 @@ class PipelineParallelTest {
         }
 
         @Test
-        @DisplayName("Stops the group nested in a step the deadline ends while a condition runs, its steps cancelled")
+        @DisplayName("Starts no step of the group nested in a step the deadline ends while a condition runs")
         void stopsNestedGroupAtCondition() throws Exception {
             CountDownLatch release = new CountDownLatch(1);
-            CountDownLatch interrupted = new CountDownLatch(1);
-            AtomicBoolean flagged = new AtomicBoolean();
-            // An executor of its own, left running for the step the nested group might start once released
-            try (ExecutorService nestedExecutor = Executors.newVirtualThreadPerTaskExecutor()) {
-                Pipeline<String, String> screening = Pipeline.<String>builder("screening")
-                        .options(options)
-                        .parallel(nestedExecutor, group -> group
-                                .step("score", value -> {
-                                    try {
-                                        Thread.sleep(SECONDS.toMillis(TIMEOUT));
-                                    } catch (InterruptedException expected) {
-                                        interrupted.countDown();
-                                    }
-                                })
-                                .step("flag", value -> flagged.set(true))
-                                .when(value -> stubbornly(release)))
-                        .build();
+            List<String> called = new CopyOnWriteArrayList<>();
+            Pipeline<String, String> screening = Pipeline.<String>builder("screening")
+                    .options(options)
+                    .parallel(Runnable::run, group -> group
+                            .step("score", value -> called.add("score"))
+                            .step("flag", value -> called.add("flag"))
+                            .when(value -> stubbornly(release))
+                            .step("audit", value -> called.add("audit"))
+                            .when(value -> called.add("condition of audit")))
+                    .build();
 
-                evaluateLate(screening, release);
-            }
+            evaluateLate(screening, release);
 
-            await(interrupted);
-            assertThat(flagged).isFalse();
+            assertThat(called).isEmpty();
             assertThat(outcomes(step(writer.single(), "screen").nested())).containsExactly(
-                    tuple("score", CANCELLED), tuple("flag", NOT_RUN));
+                    tuple("score", NOT_RUN), tuple("flag", NOT_RUN), tuple("audit", NOT_RUN));
         }
 
         /**

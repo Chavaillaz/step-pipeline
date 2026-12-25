@@ -1,7 +1,9 @@
 package com.chavaillaz.pipeline.observer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -11,11 +13,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import reactor.core.publisher.Mono;
 
+import com.chavaillaz.pipeline.Endless;
 import com.chavaillaz.pipeline.LogCapture;
 import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.RunReport;
+import com.chavaillaz.pipeline.StepContext;
 import com.chavaillaz.pipeline.StepResult;
 import com.chavaillaz.pipeline.reactor.ReactorPipeline;
 import com.chavaillaz.pipeline.summary.RecordingWriter;
@@ -133,6 +137,71 @@ class PipelineObserverTest {
     }
 
     @Test
+    @DisplayName("Fails no run when its summary or an observer overflows the stack, such as by writing a value")
+    void survivesOverflow() {
+        List<String> summaries = new CopyOnWriteArrayList<>();
+        String result = Pipeline.<String>builder("overflowing")
+                .options(PipelineOptions.builder()
+                        .summaryWriter(report -> summaries.add(report.toString()))
+                        .observer(run -> new Tracing(new Endless().toString(), summaries).start(run))
+                        .build())
+                .step("work", value -> StepContext.current().attribute("order", new Endless()))
+                .build()
+                .run("value");
+
+        assertThat(result).isEqualTo("value");
+        assertThat(summaries).isEmpty();
+        assertThat(logs.events(GUARD))
+                .extracting(event -> event.getMessage().getFormattedMessage())
+                .containsExactly("Could not start observing the run of overflowing",
+                        "Could not write the summary of a run of overflowing");
+    }
+
+    @Test
+    @DisplayName("Ends the observation of a run whose summary fails with an error the JVM cannot recover from")
+    void endsDespiteSummary() {
+        List<String> calls = new CopyOnWriteArrayList<>();
+        OutOfMemoryError thrown = new OutOfMemoryError("Simulated");
+        Pipeline<String, String> pipeline = Pipeline.<String>builder("observed")
+                .options(PipelineOptions.builder()
+                        .summaryWriter(report -> {
+                            throw thrown;
+                        })
+                        .observer(new Tracing("first", calls))
+                        .build())
+                .build();
+
+        assertThatThrownBy(() -> pipeline.run("value")).isSameAs(thrown);
+
+        assertThat(calls).last().isEqualTo("first end run SUCCEEDED");
+    }
+
+    @Test
+    @DisplayName("Fails no step whose subscription cannot take the entries of an observer, keeping the other ones")
+    void survivesFailingEntries() {
+        Object unhashable = new Object() {
+            @Override
+            public int hashCode() {
+                throw new IllegalStateException("No hash");
+            }
+        };
+        ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("observed")
+                .options(PipelineOptions.builder()
+                        .summaryWriter(writer)
+                        .observer(run -> new Entries(Map.of(unhashable, "value")))
+                        .observer(run -> new Entries(Collections.singletonMap("key", null)))
+                        .observer(new Tracing("third", new CopyOnWriteArrayList<>()))
+                        .build())
+                .flatMap("lookup", value -> Mono.deferContextual(context -> Mono.just(context.<String>get("third"))))
+                .build();
+
+        assertThat(pipeline.run("value").block()).isEqualTo("lookup");
+        assertThat(logs.events(GUARD))
+                .extracting(event -> event.getMessage().getFormattedMessage())
+                .containsExactly("Could not give the context of the step", "Could not write the context of the step");
+    }
+
+    @Test
     @DisplayName("Gives a scope doing nothing")
     void givesNoopScope() {
         ObservationScope scope = ObservationScope.noop();
@@ -188,6 +257,33 @@ class PipelineObserverTest {
                 }
 
             };
+        }
+
+    }
+
+    /**
+     * An observation giving the same entries for each step.
+     */
+    record Entries(Map<Object, Object> contextEntries) implements RunObservation, StepObservation {
+
+        @Override
+        public StepObservation startStep(StepStart step) {
+            return this;
+        }
+
+        @Override
+        public ObservationScope makeCurrent() {
+            return ObservationScope.noop();
+        }
+
+        @Override
+        public void end(StepResult result) {
+            // Only the entries matter
+        }
+
+        @Override
+        public void end(RunReport report) {
+            // Only the entries matter
         }
 
     }

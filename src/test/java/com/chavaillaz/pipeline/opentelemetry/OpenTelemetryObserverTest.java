@@ -5,9 +5,13 @@ import static io.opentelemetry.api.common.AttributeKey.doubleKey;
 import static io.opentelemetry.api.common.AttributeKey.longKey;
 import static io.opentelemetry.api.common.AttributeKey.stringKey;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
+import java.lang.reflect.Method;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -32,6 +36,8 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
+import com.chavaillaz.pipeline.Endless;
+import com.chavaillaz.pipeline.EndlessException;
 import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
@@ -221,6 +227,24 @@ class OpenTelemetryObserverTest {
     }
 
     @Test
+    @DisplayName("Ends the spans of a step and of its run whose values cannot be written as text")
+    void survivesEndlessValues() {
+        Pipeline.<String>builder("endless")
+                .options(options(observer()))
+                .body((input, run) -> {
+                    run.attribute("order", new Endless());
+                    return run.step("lookup", () -> {
+                        StepContext.current().attribute("customer", new Endless());
+                        return input;
+                    });
+                })
+                .run("value");
+
+        assertThat(span("lookup").getAttributes().get(stringKey("customer"))).isEqualTo("<StackOverflowError>");
+        assertThat(span("endless").getAttributes().get(stringKey("order"))).isEqualTo("<StackOverflowError>");
+    }
+
+    @Test
     @DisplayName("Records the exception of a failed step on its span, both statuses being errors")
     void marksFailure() {
         Pipeline.<String>builder("failing")
@@ -255,6 +279,28 @@ class OpenTelemetryObserverTest {
         assertThat(run.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
         assertThat(run.getEvents()).extracting(EventData::getName).containsExactly("exception");
         assertThat(run.getAttributes().get(stringKey("source"))).isEqualTo("queue");
+    }
+
+    @Test
+    @DisplayName("Ends the spans of a step and of its run failing with an exception that cannot be read")
+    void survivesEndlessException() {
+        Pipeline.<String>builder("unreadable")
+                .options(options(observer()))
+                .body((input, run) -> {
+                    assertThatThrownBy(() -> run.step("persist", () -> {
+                        throw new EndlessException();
+                    })).isInstanceOf(EndlessException.class);
+                    throw new EndlessException();
+                })
+                .evaluate("value");
+
+        assertThat(List.of(span("persist"), span("unreadable"))).allSatisfy(span -> {
+            assertThat(span.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
+            assertThat(span.getStatus().getDescription()).isEqualTo("EndlessException");
+            assertThat(span.getEvents()).singleElement()
+                    .extracting(event -> event.getAttributes().get(stringKey("exception.message")))
+                    .isEqualTo("EndlessException");
+        });
     }
 
     @Test
@@ -477,10 +523,59 @@ class OpenTelemetryObserverTest {
 
             assertThat(parentOfNested.get()).isEqualTo(span("call").getSpanContext());
             assertThat(span("nested").getParentSpanId()).isEqualTo(span("call").getSpanId());
-            assertThat(ReactorContextKey.entries(Context.root())).hasSize(1);
         } finally {
             operator.resetOnEachOperator();
         }
+    }
+
+    @Test
+    @DisplayName("Gives the entries the Reactor instrumentation stores for a context")
+    void givesStoredEntries() {
+        Context context = Context.root().with(tracer().spanBuilder("step").startSpan());
+        Map<Object, Object> stored = new HashMap<>();
+        ContextPropagationOperator.storeOpenTelemetryContext(reactor.util.context.Context.empty(), context)
+                .forEach(stored::put);
+
+        assertThat(ReactorInstrumentation.entries(context)).isEqualTo(stored).containsValue(context);
+    }
+
+    @Test
+    @DisplayName("Gives the context of the Java agent rather than the one of the step, once the agent stores its own")
+    void givesAgentEntries() throws ReflectiveOperationException {
+        Method store = AgentOperator.class
+                .getMethod("storeOpenTelemetryContext", reactor.util.context.Context.class, Context.class);
+
+        assertThat(ReactorInstrumentation.entries(store, Context.root()))
+                .isEqualTo(Map.of("agent", new AgentContext(Context.root())));
+    }
+
+    /**
+     * Stores a context as the operator of the instrumentation does once the Java agent changed it: under a key of the
+     * agent, and as the context of the agent.
+     */
+    public static final class AgentOperator {
+
+        private AgentOperator() {
+        }
+
+        /**
+         * Stores a context, as the instrumentation declares it.
+         *
+         * @param stored  The context of Reactor
+         * @param context The context of the application
+         * @return The context of Reactor with the one of the agent
+         */
+        public static reactor.util.context.Context storeOpenTelemetryContext(reactor.util.context.Context stored,
+                                                                             Context context) {
+            return stored.put("agent", new AgentContext(context));
+        }
+
+    }
+
+    /**
+     * The context the agent keeps for one of the application, of a type of its own.
+     */
+    private record AgentContext(Context context) {
     }
 
 }

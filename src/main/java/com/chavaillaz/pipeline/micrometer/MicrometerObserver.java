@@ -4,6 +4,7 @@ import static java.util.Objects.requireNonNull;
 
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import io.micrometer.observation.NullObservation;
 import io.micrometer.observation.Observation;
@@ -14,8 +15,10 @@ import com.chavaillaz.pipeline.Outcome;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepOutcome;
 import com.chavaillaz.pipeline.StepResult;
+import com.chavaillaz.pipeline.internal.Guard;
 import com.chavaillaz.pipeline.internal.OpenTelemetryContext;
 import com.chavaillaz.pipeline.internal.OrderedScope;
+import com.chavaillaz.pipeline.internal.Results;
 import com.chavaillaz.pipeline.observer.ObservationScope;
 import com.chavaillaz.pipeline.observer.PipelineObserver;
 import com.chavaillaz.pipeline.observer.RunObservation;
@@ -119,17 +122,24 @@ public final class MicrometerObserver implements PipelineObserver {
     private static void putAttributes(Observation observation, Map<String, @Nullable Object> attributes) {
         attributes.forEach((key, value) -> {
             if (value != null) {
-                observation.highCardinalityKeyValue(key, text(value));
+                observation.highCardinalityKeyValue(key, Guard.text(value));
             }
         });
     }
 
-    private static String text(Object value) {
-        try {
-            return String.valueOf(value);
-        } catch (RuntimeException error) {
-            return "<" + error.getClass().getSimpleName() + ">";
-        }
+    /**
+     * Gives an exception to its observation, which ends all the same when a handler fails on it. The handlers are
+     * given one they can read, such as the one of a tracing bridge, which writes it on a span.
+     */
+    private static void putError(Observation observation, Throwable error) {
+        Guard.run("give an exception to its observation", () -> {
+            Throwable readable = Results.readable(error);
+            observation.error(readable);
+            if (readable != error) {
+                // The meter handler takes the type of the exception itself, once the observation ends
+                observation.getContext().setError(error);
+            }
+        });
     }
 
     /**
@@ -175,12 +185,13 @@ public final class MicrometerObserver implements PipelineObserver {
     }
 
     /**
-     * The observation of a run.
+     * The observation of a run, and the thread running the code of the run within it, if any.
      */
     private final class RunObserved implements RunObservation {
 
         private final String pipeline;
         private final Observation observation;
+        private final AtomicReference<@Nullable Thread> thread = new AtomicReference<>();
 
         private RunObserved(String pipeline, Observation observation) {
             this.pipeline = pipeline;
@@ -190,7 +201,8 @@ public final class MicrometerObserver implements PipelineObserver {
         @Override
         public StepObservation startStep(StepStart step) {
             if (!stepObservations) {
-                return UNOBSERVED;
+                // A run the registry does not observe leaves its steps the observation around it, such as of a server
+                return observation.isNoop() ? UNOBSERVED : new StepUnobserved(this);
             }
             Observation stepObservation = Observation.createNotStarted(STEP_OBSERVATION, registry)
                     .contextualName(step.name())
@@ -203,7 +215,12 @@ public final class MicrometerObserver implements PipelineObserver {
 
         @Override
         public ObservationScope makeCurrent() {
-            return new ObservedScope(observation);
+            ObservationScope scope = new ObservedScope(observation);
+            thread.set(Thread.currentThread());
+            return () -> {
+                thread.set(null);
+                scope.close();
+            };
         }
 
         @Override
@@ -220,7 +237,7 @@ public final class MicrometerObserver implements PipelineObserver {
             }
             Throwable error = report.error();
             if (report.outcome() == Outcome.FAILED && error != null) {
-                observation.error(error);
+                putError(observation, error);
             }
             observation.stop();
         }
@@ -258,11 +275,42 @@ public final class MicrometerObserver implements PipelineObserver {
             }
             Throwable error = result.error();
             if (result.outcome() == StepOutcome.FAILED && error != null) {
-                observation.error(error);
+                putError(observation, error);
             } else if (result.outcome() == StepOutcome.REJECTED) {
                 observation.event(Observation.Event.of("rejected"));
             }
             observation.stop();
+        }
+
+    }
+
+    /**
+     * A step without an observation of its own, which runs within the one of its run.
+     */
+    private final class StepUnobserved implements StepObservation {
+
+        private final RunObserved run;
+
+        private StepUnobserved(RunObserved run) {
+            this.run = run;
+        }
+
+        @Override
+        public ObservationScope makeCurrent() {
+            // The thread of the run is within its observation already, or within one its body opened around the step.
+            // On another thread, one of the body cannot be told from the one of a call whose end starts the step: the
+            // run replaces either
+            return run.thread.get() == Thread.currentThread() ? ObservationScope.noop() : new ObservedScope(run.observation);
+        }
+
+        @Override
+        public Map<Object, Object> contextEntries() {
+            return Map.of(CONTEXT_KEY, run.observation);
+        }
+
+        @Override
+        public void end(StepResult result) {
+            // The run only is observed
         }
 
     }
@@ -280,7 +328,8 @@ public final class MicrometerObserver implements PipelineObserver {
         }
 
         /**
-         * Sets whether each step has an observation of its own, which it does by default.
+         * Sets whether each step has an observation of its own, which it does by default, or runs within the one of
+         * its run.
          *
          * @param stepObservations {@code false} to only observe the runs
          * @return This builder

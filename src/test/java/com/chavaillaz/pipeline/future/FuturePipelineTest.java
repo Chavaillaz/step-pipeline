@@ -34,6 +34,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import com.chavaillaz.pipeline.EndlessException;
 import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Note;
 import com.chavaillaz.pipeline.Outcome;
@@ -377,12 +378,46 @@ class FuturePipelineTest {
         }
 
         @Test
+        @DisplayName("Completes a run failing with an exception that a dependent stage cannot wrap, as it writes it")
+        void completesEndlessException() {
+            EndlessException thrown = new EndlessException();
+            CompletableFuture<Void> late = new CompletableFuture<>();
+            FuturePipeline<String, String> step = FuturePipeline.<String>builder("step")
+                    .options(options)
+                    .step("persist", value -> late)
+                    .step("notify", value -> completedFuture(null))
+                    .build();
+            FuturePipeline<String, String> condition = FuturePipeline.<String>builder("condition")
+                    .options(options)
+                    .step("alert", value -> completedFuture(null))
+                    .when(value -> {
+                        throw thrown;
+                    })
+                    .build();
+            FuturePipeline<String, Boolean> body = FuturePipeline.<String>builder("body")
+                    .options(options)
+                    .body((input, run) -> run.check("open", () -> {
+                        throw thrown;
+                    }, "must be open"));
+
+            CompletableFuture<PipelineResult<String>> stepRun = step.evaluate("value");
+            late.completeExceptionally(thrown);
+
+            assertThat(stepRun).isCompletedWithValueMatching(result -> result.report().error() == thrown);
+            assertThat(outcomes(writer.single())).containsExactly(tuple("persist", FAILED), tuple("notify", NOT_RUN));
+            assertThat(condition.evaluate("value"))
+                    .isCompletedWithValueMatching(result -> result.report().error() == thrown);
+            assertThat(body.evaluate("value"))
+                    .isCompletedWithValueMatching(result -> result.report().error() == thrown);
+        }
+
+        @Test
         @DisplayName("Completes a run whose recording throws, rather than leaving it pending")
         void completesFailedRecording() {
             // The guard of the condition rethrows an error the JVM cannot recover from, out of the callbacks
             PipelineOptions fatal = options.toBuilder().rejectOn(error -> {
                 if (error instanceof IllegalStateException) {
-                    throw new StackOverflowError("Too deep");
+                    throw new OutOfMemoryError("Simulated");
                 }
                 return false;
             }).build();
@@ -399,8 +434,8 @@ class FuturePipelineTest {
 
             assertThat(stepRun).isCompletedExceptionally();
             assertThat(bodyRun).isCompletedExceptionally();
-            assertThat(failure(stepRun)).isInstanceOf(StackOverflowError.class);
-            assertThat(failure(bodyRun)).isInstanceOf(StackOverflowError.class);
+            assertThat(failure(stepRun)).isInstanceOf(OutOfMemoryError.class);
+            assertThat(failure(bodyRun)).isInstanceOf(OutOfMemoryError.class);
         }
 
         @Test

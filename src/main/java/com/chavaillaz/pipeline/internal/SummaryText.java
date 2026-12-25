@@ -222,10 +222,10 @@ public final class SummaryText {
     private static @Nullable String details(@Nullable String reason, Map<String, @Nullable Object> attributes,
                                             List<Note> notes, boolean showNotes, PipelineOptions options) {
         String values = attributes.isEmpty() ? null : attributes.entrySet().stream()
-                .map(entry -> oneLine(entry.getKey()) + "=" + shown(text(entry.getValue()), options))
+                .map(entry -> oneLine(entry.getKey()) + "=" + shown(Guard.text(entry.getValue()), options))
                 .collect(joining(", "));
         String remarks = !showNotes || notes.isEmpty() ? null : notes.stream()
-                .map(note -> shown(text(note), options))
+                .map(note -> shown(Guard.text(note), options))
                 .collect(joining("; "));
         return join("; ", reason != null ? shown(reason, options) : null, values, remarks);
     }
@@ -241,21 +241,6 @@ public final class SummaryText {
             }
         }
         return joined.isEmpty() ? null : joined.toString();
-    }
-
-    /**
-     * Writes a value shown in the summary, a value that cannot be written costing its own place only.
-     *
-     * @param value The value of an attribute, or a note
-     * @return The value as text
-     */
-    static String text(@Nullable Object value) {
-        try {
-            return value instanceof Note note ? note.message() : String.valueOf(value);
-        } catch (Throwable error) {
-            Guard.rethrowFatal(error);
-            return "<" + Results.describe(error) + ">";
-        }
     }
 
     /**

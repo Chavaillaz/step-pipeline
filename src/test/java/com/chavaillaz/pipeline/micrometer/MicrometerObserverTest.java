@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
@@ -22,6 +23,7 @@ import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.Scope;
 import io.opentelemetry.sdk.testing.junit5.OpenTelemetryExtension;
+import io.smallrye.mutiny.Uni;
 import org.apache.logging.log4j.Level;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
@@ -34,10 +36,14 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.test.StepVerifier;
 
+import com.chavaillaz.pipeline.Endless;
+import com.chavaillaz.pipeline.EndlessException;
 import com.chavaillaz.pipeline.LogCapture;
 import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.StepContext;
+import com.chavaillaz.pipeline.future.FuturePipeline;
+import com.chavaillaz.pipeline.mutiny.MutinyPipeline;
 import com.chavaillaz.pipeline.observer.PipelineObserver;
 import com.chavaillaz.pipeline.opentelemetry.OpenTelemetryObserver;
 import com.chavaillaz.pipeline.reactor.ReactorPipeline;
@@ -142,6 +148,49 @@ class MicrometerObserverTest {
     }
 
     @Test
+    @DisplayName("Ends the observations of a step and of its run whose values cannot be written as text")
+    void survivesEndlessValues() {
+        Object missing = new Object() {
+            @Override
+            public String toString() {
+                return null;
+            }
+        };
+        Pipeline.<String>builder("endless")
+                .options(options(MicrometerObserver.of(registry)))
+                .body((input, run) -> {
+                    run.attribute("order", missing);
+                    return run.step("lookup", () -> {
+                        StepContext.current().attribute("customer", new Endless());
+                        return input;
+                    });
+                })
+                .run("value");
+
+        assertThat(detail(recorder.stopped("lookup"), "customer")).isEqualTo("<StackOverflowError>");
+        assertThat(detail(recorder.stopped("endless"), "order")).isEqualTo("null");
+    }
+
+    @Test
+    @DisplayName("Ends the observations of a step and of its run failing with an exception their handler cannot read")
+    void survivesEndlessException() {
+        ErrorReader reader = new ErrorReader(new ArrayList<>());
+        registry.observationConfig().observationHandler(reader);
+        Pipeline.<String>builder("unreadable")
+                .options(options(MicrometerObserver.of(registry)))
+                .step("persist", value -> {
+                    throw new EndlessException();
+                })
+                .build()
+                .evaluate("value");
+
+        assertThat(reader.errors()).containsExactly("java.lang.Throwable: EndlessException",
+                "java.lang.Throwable: EndlessException");
+        assertThat(recorder.stopped("persist").getError()).isInstanceOf(EndlessException.class);
+        assertThat(recorder.stopped("unreadable").getError()).isInstanceOf(EndlessException.class);
+    }
+
+    @Test
     @DisplayName("Makes the observation of a step current while it runs")
     void makesCurrent() {
         AtomicReference<Observation> current = new AtomicReference<>();
@@ -190,6 +239,86 @@ class MicrometerObserverTest {
     }
 
     @Test
+    @DisplayName("Makes the observation of the run current in its steps when they are left out, whatever their thread")
+    void makesRunCurrent() {
+        PipelineOptions options = options(MicrometerObserver.builder(registry).stepObservations(false).build());
+        List<String> current = new CopyOnWriteArrayList<>();
+        Runnable call = () -> current.add(currentName());
+
+        Observation.createNotStarted("server", registry).observe(() -> {
+            try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+                Pipeline.<String>builder("parallel")
+                        .options(options)
+                        .parallel(executor, group -> group.step("work", value -> call.run()))
+                        .build()
+                        .run("value");
+            }
+            CompletableFuture<Void> late = new CompletableFuture<>();
+            CompletableFuture<String> future = FuturePipeline.<String>builder("future")
+                    .options(options)
+                    .step("wait", value -> late)
+                    .step("work", value -> {
+                        call.run();
+                        return CompletableFuture.completedFuture(null);
+                    })
+                    .build()
+                    .run("value");
+            late.complete(null);
+            future.join();
+            ReactorPipeline.<String>builder("reactor")
+                    .options(options)
+                    .step("work", value -> Mono.fromRunnable(call))
+                    .build()
+                    .run("value")
+                    .block();
+            MutinyPipeline.<String>builder("mutiny")
+                    .options(options)
+                    .step("work", value -> Uni.createFrom().voidItem().invoke(call))
+                    .build()
+                    .run("value")
+                    .await().indefinitely();
+            call.run();
+        });
+
+        assertThat(current).containsExactly("parallel", "future", "reactor", "mutiny", "server");
+        assertThat(registry.getCurrentObservationScope()).isNull();
+    }
+
+    @Test
+    @DisplayName("Leaves the observation around a run current in its steps when the registry observes no run")
+    void leavesObservationAround() {
+        registry.observationConfig().observationPredicate((name, context) -> name.equals("server"));
+        List<String> current = new CopyOnWriteArrayList<>();
+        ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("reactor")
+                .options(options(MicrometerObserver.builder(registry).stepObservations(false).build()))
+                .step("work", value -> Mono.fromRunnable(() -> current.add(currentName())))
+                .build();
+
+        Observation.createNotStarted("server", registry).observe(() -> pipeline.run("value").block());
+
+        assertThat(current).containsExactly("server");
+    }
+
+    @Test
+    @DisplayName("Leaves a step without an observation within the one its body opened around it")
+    void leavesObservationOfBody() {
+        List<String> current = new ArrayList<>();
+        Runnable call = () -> current.add(currentName());
+
+        Pipeline.<String>builder("intake")
+                .options(options(MicrometerObserver.builder(registry).stepObservations(false).build()))
+                .body((input, run) -> {
+                    Observation.createNotStarted("batch", registry).observe(() -> run.step("save", call::run));
+                    run.step("notify", call::run);
+                    return input;
+                })
+                .run("value");
+
+        assertThat(current).containsExactly("batch", "intake");
+        assertThat(registry.getCurrentObservationScope()).isNull();
+    }
+
+    @Test
     @DisplayName("Gives the observation of a run the attributes of the run, as values of high cardinality")
     void putsRunAttributes() {
         Pipeline.<String>builder("intake")
@@ -203,26 +332,34 @@ class MicrometerObserverTest {
         assertThat(detail(recorder.stopped("intake"), "source")).isEqualTo("queue");
     }
 
-    @Test
+    @ParameterizedTest(name = "Observations of steps: {0}")
+    @ValueSource(booleans = {true, false})
     @DisplayName("Makes the observation of a step current for the callbacks of its publisher through Reactor")
-    void propagatesThroughReactor() {
+    void propagatesThroughReactor(boolean stepObservations) {
         ObservationThreadLocalAccessor accessor = ObservationThreadLocalAccessor.getInstance();
         ObservationRegistry global = accessor.getObservationRegistry();
         accessor.setObservationRegistry(registry);
         Hooks.enableAutomaticContextPropagation();
         try {
             AtomicReference<Observation> current = new AtomicReference<>();
+            AtomicReference<Observation> carried = new AtomicReference<>();
             ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("reactive")
-                    .options(options(MicrometerObserver.of(registry)))
-                    .flatMap("call", value -> Mono.just(value)
+                    .options(options(MicrometerObserver.builder(registry).stepObservations(stepObservations).build()))
+                    .flatMap("call", value -> Mono.deferContextual(Mono::just)
                             .publishOn(Schedulers.parallel())
-                            .doOnNext(found -> current.set(registry.getCurrentObservation())))
+                            .doOnNext(context -> {
+                                current.set(registry.getCurrentObservation());
+                                carried.set(context.getOrDefault(ObservationThreadLocalAccessor.KEY, null));
+                            })
+                            .thenReturn(value))
                     .build();
 
             StepVerifier.create(pipeline.run("value")).expectNext("value").verifyComplete();
 
             assertThat(current.get()).isNotNull();
-            assertThat(current.get().getContextView()).isSameAs(recorder.stopped("call"));
+            assertThat(current.get().getContextView())
+                    .isSameAs(recorder.stopped(stepObservations ? "call" : "reactive"));
+            assertThat(carried.get()).isSameAs(current.get());
             assertThat(MicrometerObserver.CONTEXT_KEY).isEqualTo(ObservationThreadLocalAccessor.KEY);
         } finally {
             Hooks.disableAutomaticContextPropagation();
@@ -296,6 +433,18 @@ class MicrometerObserverTest {
     }
 
     /**
+     * Gives the name of the observation current on this thread, that of what it runs for the ones of a pipeline.
+     */
+    String currentName() {
+        Observation current = registry.getCurrentObservation();
+        if (current == null) {
+            return "none";
+        }
+        String name = current.getContextView().getContextualName();
+        return name != null ? name : current.getContextView().getName();
+    }
+
+    /**
      * Runs code within a span the registry knows nothing of.
      */
     static Span within(String name, Runnable code) {
@@ -308,6 +457,23 @@ class MicrometerObserverTest {
             span.end();
         }
         return span;
+    }
+
+    /**
+     * Reads the error of an observation as text, as a tracing bridge does for its span.
+     */
+    record ErrorReader(List<String> errors) implements ObservationHandler<Observation.Context> {
+
+        @Override
+        public void onError(Observation.Context context) {
+            errors.add(String.valueOf(context.getError()));
+        }
+
+        @Override
+        public boolean supportsContext(Observation.Context context) {
+            return true;
+        }
+
     }
 
     /**

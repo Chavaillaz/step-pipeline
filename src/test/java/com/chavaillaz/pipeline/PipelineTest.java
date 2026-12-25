@@ -141,6 +141,21 @@ class PipelineTest {
         }
 
         @Test
+        @DisplayName("Runs without key when the text of the one given overflows the stack")
+        void runsWithoutEndlessKey() {
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("unkeyed")
+                    .options(options)
+                    .key(value -> new Endless())
+                    .body((input, run) -> {
+                        run.key(new Endless());
+                        return input;
+                    });
+
+            assertThat(pipeline.run("value")).isEqualTo("value");
+            assertThat(writer.single().key()).isNull();
+        }
+
+        @Test
         @DisplayName("Records a run per input, the pipeline being reusable")
         void recordsEachRun() {
             Pipeline<String, Integer> pipeline = Pipeline.<String>builder("reused")
@@ -399,6 +414,36 @@ class PipelineTest {
 
             assertThatThrownBy(() -> failing.run("value")).isSameAs(thrown);
             assertThat(writer.single().outcome()).isEqualTo(Outcome.FAILED);
+        }
+
+        @Test
+        @DisplayName("Fails with an exception whose message cannot be read, described by its type")
+        void describesEndlessException() {
+            EndlessException thrown = new EndlessException();
+            Pipeline<String, String> failing = Pipeline.<String>builder("endless")
+                    .options(options)
+                    .step("persist", value -> {
+                        throw thrown;
+                    })
+                    .build();
+
+            assertThat(failing.evaluate("value").report().error()).isSameAs(thrown);
+            assertThat(outcomes(writer.single())).containsExactly(tuple("persist", FAILED));
+            assertThat(writer.single().reason()).isEqualTo("EndlessException");
+        }
+
+        @Test
+        @DisplayName("Rejects with an exception whose reason cannot be read, described by its type and its message")
+        void describesUnreadableRejection() {
+            Pipeline<String, String> rejecting = Pipeline.<String>builder("unreadable")
+                    .options(options)
+                    .step("open", value -> {
+                        throw new UnreadableRejection("closed");
+                    })
+                    .build();
+
+            assertThat(rejecting.evaluate("value").report().outcome()).isEqualTo(Outcome.REJECTED);
+            assertThat(writer.single().reason()).isEqualTo("UnreadableRejection: closed");
         }
 
         @Test
@@ -748,6 +793,22 @@ class PipelineTest {
                     });
 
             assertThatIllegalStateException().isThrownBy(() -> builder.body((input, run) -> input));
+        }
+
+    }
+
+    static final class UnreadableRejection extends RejectedException {
+
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        UnreadableRejection(String message) {
+            super(message);
+        }
+
+        @Override
+        public String reason() {
+            throw new IllegalStateException("No reason");
         }
 
     }

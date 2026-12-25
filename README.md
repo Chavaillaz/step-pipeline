@@ -283,21 +283,22 @@ INFO  checkout [ORD-4711] succeeded in 316 ms
 
 - **Each step is given the value**, which passes on unchanged once all of them ended: the steps of a group must not
   depend on each other, and the value has to be safe to read from several threads.
-- **The summary lists them in the order declared**, each timed from the start of the group, its wait for a thread of
-  the executor included.
+- **The summary lists them in the order declared**, each timed once the conditions of the group are tested, its wait
+  for a thread of the executor included.
 - **A step sees on its thread what it would see on the thread of the run**: itself through `StepContext.current()`,
   its span or observation, child of the run, and the MDC of the thread of the run with its own `pipeline.step`.
 - **A step failing or rejecting the value lets the others end**: the run then fails with the first failure in their
   order, or else stops as the rejection policy has it, reporting every rejection of the group. A step runs whatever
   the others give, so a check guarding an action goes before the group rather than in it.
 - **`when(...)`** conditions the step before it in a group, and the whole group after `parallel(...)`, verified on the
-  thread of the run before the steps start. The condition of the group is tested for each of its steps, once the
-  condition of the step holds.
+  thread of the run before any step of the group starts. The condition of the group is tested for each of its steps,
+  once the condition of the step holds.
 - **Interrupted while it waits**, the thread of the run cancels the steps still running, interrupting them, and the
   run fails with the `InterruptedException`.
-- **`parallel(executor, timeout, group)` gives the group a deadline**: the steps still running when it passes fail with
-  a `TimeoutException` and are interrupted, the run not waiting for them to stop. Those still waiting for a thread
-  fail the same way and never start, and a pipeline nested in a late step starts no other step.
+- **`parallel(executor, timeout, group)` gives the group a deadline**, counted once its conditions are tested: the
+  steps still running when it passes fail with a `TimeoutException` and are interrupted, the run not waiting for them
+  to stop. Those still waiting for a thread fail the same way and never start, and a pipeline nested in a late step
+  starts no other step.
 - **The executor runs every step it accepts**, as the run waits for all of them: a step it refuses, such as when shut
   down, fails, while one it dropped silently would never end without a deadline.
 - **A bounded executor can run out of threads** when a step of a group waits for another group on that executor,
@@ -637,8 +638,8 @@ of the one of its run, both named after what they run:
 - A synchronous step is current while it runs, so that the instrumentation of the calls it makes gives them spans
   children of its own. In a Reactor pipeline, the span of a step is written into the context of its subscription for
   the [Reactor instrumentation](https://github.com/open-telemetry/opentelemetry-java-instrumentation/tree/main/instrumentation/reactor)
-  of OpenTelemetry, when the application has it. The span of a run takes for parent the one current on the thread
-  subscribing to it, not one found only in the context of the subscription.
+  of OpenTelemetry, when the application has it, under the Java agent as without it. The span of a run takes for parent
+  the one current on the thread subscribing to it, not one found only in the context of the subscription.
 
 `MicrometerObserver` gives each run the observation `pipeline.run`, and each step the observation `pipeline.step`,
 child of the one of its run, for the handlers of the application, such as its timers and its tracing bridge:
@@ -654,7 +655,7 @@ PipelineOptions options = PipelineOptions.builder()
 - A failure is the error of its observation, and a rejection the event `rejected`, which the meter handler counts as
   `pipeline.step.rejected`.
 - `MicrometerObserver.builder(observationRegistry).stepObservations(false)` observes the runs only, leaving out the
-  observation of each step.
+  observation of each step, whose calls are then made within the one of the run.
 - In a Reactor pipeline, the observation of a step is written into the context of its subscription, where the
   automatic context propagation of Reactor (`Hooks.enableAutomaticContextPropagation()`, which Spring Boot turns on
   with `spring.reactor.context-propagation=auto`) makes it current for the calls of the step.
@@ -687,6 +688,9 @@ for a writer shared by several tests.
   by `run` excepted.
 - A failure of the summary or of an observer never fails a run: the exception is logged at `WARN` by the logger
   `com.chavaillaz.pipeline.internal.Guard`, and the run ends as it would have.
+- A value whose `toString()` fails, even by overflowing the stack, costs its own place only, where it is written as the
+  exception it failed with, such as `<IllegalStateException: No text>`, or as `[FAILED toString()]` by SLF4J within a
+  note. A key failing so is left out, and an exception failing to give its message is described by its type.
 - A run writes one summary, whatever the way it ends, and a step ends once: a step completed and then cancelled stays
   completed.
 
@@ -737,10 +741,11 @@ keeping the report of each run.
 
 ### Releasing
 
-A release is made by the maintainer, from a clean working tree: `sh release.sh` asks for the version, sets it
-in the POM, and pushes that commit as a tag of the same name. `master` then moves to the next minor version,
-such as `1.1.0-SNAPSHOT` after `1.0.0`, unless it builds a later one already, in a commit of its own to push
-with the next ones: Maven sorts the snapshot of a version before its release.
+A release is made by the maintainer, from a clean working tree of `master` as it is on GitHub, or of the branch
+of an earlier version (such as `1.0.x`): `sh release.sh` asks for the version, sets it in the POM, and pushes
+that commit as a tag of the same name. `master` then moves to the next minor version, such as `1.1.0-SNAPSHOT`
+after `1.0.0`, unless it builds a later one already, in a commit of its own to push before the next release:
+Maven sorts the snapshot of a version before its release.
 Publishing a GitHub release for that tag then starts the [workflow](.github/workflows/maven-publish.yml)
 building, signing and publishing the artifacts to Maven Central, and publishing the JAR to GitHub Packages. The
 same workflow publishes the snapshot of `master` to GitHub Packages once the code quality checks pass on a push,

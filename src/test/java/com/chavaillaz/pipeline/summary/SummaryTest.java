@@ -20,6 +20,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 
+import com.chavaillaz.pipeline.Endless;
 import com.chavaillaz.pipeline.LogCapture;
 import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Outcome;
@@ -394,6 +395,32 @@ class SummaryTest {
                     .contains("(broken=<IllegalStateException: No text>)");
         }
 
+        @Test
+        @DisplayName("Writes a value whose text overflows the stack, or is null, in its own place only")
+        void writesEndlessValue() {
+            Object missing = new Object() {
+                @Override
+                public String toString() {
+                    return null;
+                }
+            };
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("endless-value")
+                    .options(PipelineOptions.builder().ticker(ticker).build())
+                    .step("lookup", value -> StepContext.current()
+                            .attribute("endless", new Endless())
+                            .attribute("missing", missing)
+                            .attribute("customer", "C-42"))
+                    .build();
+
+            assertThat(pipeline.run("value")).isEqualTo("value");
+
+            assertThat(logs.message("com.chavaillaz.pipeline.endless-value"))
+                    .contains("(endless=<StackOverflowError>, missing=null, customer=C-42)");
+            assertThat(logs.fields("com.chavaillaz.pipeline.endless-value"))
+                    .containsEntry("pipeline.endless", "<StackOverflowError>")
+                    .containsEntry("pipeline.missing", "null");
+        }
+
     }
 
     @Nested
@@ -680,6 +707,46 @@ class SummaryTest {
             assertThat(warning.getMessage().getFormattedMessage())
                     .isEqualTo("Could not write the summary of a run of broken");
             assertThat(warning.getThrown()).hasMessage("Writer down");
+        }
+
+        @Test
+        @DisplayName("Logs an exception and its causes as described when the message or the text of one cannot be read")
+        void describesUnreadableException() {
+            IllegalStateException textless = new IllegalStateException("No row") {
+                @Override
+                public String toString() {
+                    throw new IllegalStateException("No text");
+                }
+            };
+            IllegalStateException thrown = new IllegalStateException("Not saved", textless);
+            IllegalStateException messageless = new IllegalStateException() {
+                @Override
+                public String getMessage() {
+                    throw new IllegalStateException("No message");
+                }
+
+                @Override
+                public String toString() {
+                    return "Observer down";
+                }
+            };
+            Pipeline<String, String> pipeline = Pipeline.<String>builder("unreadable")
+                    .options(PipelineOptions.builder().observer(run -> {
+                        throw messageless;
+                    }).build())
+                    .step("persist", value -> {
+                        throw thrown;
+                    })
+                    .build();
+
+            pipeline.evaluate("value");
+
+            Throwable logged = logs.single("com.chavaillaz.pipeline.unreadable").getThrown();
+            assertThat(logged.toString()).isEqualTo("java.lang.Throwable: IllegalStateException: Not saved");
+            assertThat(logged.getStackTrace()).isEqualTo(thrown.getStackTrace());
+            assertThat(logged.getCause()).hasMessage(textless.getClass().getName() + ": No row");
+            assertThat(logs.single("com.chavaillaz.pipeline.internal.Guard").getThrown())
+                    .hasMessage(messageless.getClass().getName());
         }
 
         @Test
