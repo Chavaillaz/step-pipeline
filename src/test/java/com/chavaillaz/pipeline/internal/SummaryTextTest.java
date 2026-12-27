@@ -15,6 +15,8 @@ import java.util.concurrent.TimeoutException;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import com.chavaillaz.pipeline.Note;
 import com.chavaillaz.pipeline.Outcome;
@@ -225,6 +227,20 @@ class SummaryTextTest {
                 └─ ✔ e        4.0 ms              ████████""");
     }
 
+    @ParameterizedTest
+    @EnumSource(SummaryFormat.class)
+    @DisplayName("Counts steps that ran at once together with the time they covered, in every format")
+    void collapsesParallel(SummaryFormat format) {
+        RunReport report = new RunReport("checkout", null, Outcome.SUCCEEDED, Duration.ofMillis(200),
+                List.of(step("parse", SUCCEEDED, 0, 10), step("stock", SUCCEEDED, 100, 50),
+                        step("fraud", SUCCEEDED, 20, 100), step("credit", SUCCEEDED, 30, 40)),
+                Map.of(), List.of(), null, null);
+        PipelineOptions options = PipelineOptions.builder().format(format).collapseSteps(true).build();
+
+        // 10 ms, then 130 ms from the start of the first step of the group to the end of its last one
+        assertThat(SummaryText.render(report, options)).containsPattern("✔ 4 steps +140 ms");
+    }
+
     @Test
     @DisplayName("Marks a step at the least, keeps the bars within the timeline, and leaves them out when none ran")
     void boundsTimeline() {
@@ -277,12 +293,12 @@ class SummaryTextTest {
     @DisplayName("Counts the steps of a nested run apart from the step running it when collapsing them")
     void collapsesNested() {
         RunReport checks = new RunReport("checks", null, Outcome.SUCCEEDED, Duration.ofMillis(3),
-                List.of(step("x", SUCCEEDED, 1), step("y", SUCCEEDED, 1),
-                        step("z", SUCCEEDED, 1)),
+                List.of(step("x", SUCCEEDED, 0, 1), step("y", SUCCEEDED, 1, 1),
+                        step("z", SUCCEEDED, 2, 1)),
                 Map.of(), List.of(), null, null);
         RunReport report = new RunReport("collapsed", null, Outcome.SUCCEEDED, Duration.ofMillis(6),
-                List.of(step("a", SUCCEEDED, 1), step("b", SUCCEEDED, 1),
-                        nesting(step("checks", SUCCEEDED, 3), checks), step("c", SUCCEEDED, 1)),
+                List.of(step("a", SUCCEEDED, 0, 1), step("b", SUCCEEDED, 1, 1),
+                        nesting(step("checks", SUCCEEDED, 2, 3), checks), step("c", SUCCEEDED, 5, 1)),
                 Map.of(), List.of(), null, null);
 
         assertThat(SummaryText.render(report, PipelineOptions.builder().collapseSteps(true).build()))

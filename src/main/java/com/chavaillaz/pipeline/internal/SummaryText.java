@@ -142,11 +142,8 @@ public final class SummaryText {
             String symbol = options.symbols().of(step.outcome());
             if (end - index > 1) {
                 List<StepResult> counted = steps.subList(index, end);
-                Duration total = counted.stream()
-                        .map(StepResult::duration)
-                        .reduce(Duration.ZERO, Duration::plus);
-                items.add(new Item(symbol, (end - index) + " steps", durationOf(step.outcome(), total), null,
-                        interval(base, counted), List.of()));
+                items.add(new Item(symbol, (end - index) + " steps", durationOf(step.outcome(), covered(counted)),
+                        null, interval(base, counted), List.of()));
             } else {
                 RunReport nested = step.nested();
                 List<Item> within = nested != null
@@ -158,6 +155,24 @@ public final class SummaryText {
             index = end;
         }
         return items;
+    }
+
+    /**
+     * Gives the time during which steps ran, counted once when several of them ran at once.
+     */
+    private static Duration covered(List<StepResult> steps) {
+        List<StepResult> started = steps.stream().sorted(Comparator.comparing(StepResult::start)).toList();
+        Duration covered = Duration.ZERO;
+        Duration end = started.getFirst().start();
+        for (StepResult step : started) {
+            Duration from = step.start().compareTo(end) > 0 ? step.start() : end;
+            Duration to = step.start().plus(step.duration());
+            if (to.compareTo(from) > 0) {
+                covered = covered.plus(to.minus(from));
+                end = to;
+            }
+        }
+        return covered;
     }
 
     /**
