@@ -262,14 +262,18 @@ public final class OpenTelemetryObserver implements PipelineObserver {
             span.end();
             if (runDuration != null) {
                 runDuration.record(seconds(report.duration()),
-                        Attributes.of(PIPELINE_NAME, pipeline, PIPELINE_OUTCOME, outcome));
+                        Attributes.of(PIPELINE_NAME, pipeline, PIPELINE_OUTCOME, outcome), context);
             }
         }
 
-        private void recordStep(String name, StepResult result) {
+        /**
+         * Records the duration of a step in its context, whose span the exemplars link to: the thread ending the step
+         * may have another one, or none.
+         */
+        private void recordStep(String name, StepResult result, Context stepContext) {
             if (stepDuration != null) {
-                stepDuration.record(seconds(result.duration()), Attributes.of(
-                        PIPELINE_NAME, pipeline, PIPELINE_STEP, name, PIPELINE_OUTCOME, lowercase(result.outcome())));
+                stepDuration.record(seconds(result.duration()), Attributes.of(PIPELINE_NAME, pipeline,
+                        PIPELINE_STEP, name, PIPELINE_OUTCOME, lowercase(result.outcome())), stepContext);
             }
         }
 
@@ -317,7 +321,7 @@ public final class OpenTelemetryObserver implements PipelineObserver {
                 span.addEvent(REJECTED_EVENT, reason != null ? Attributes.of(PIPELINE_REASON, reason) : Attributes.empty());
             }
             span.end();
-            run.recordStep(name, result);
+            run.recordStep(name, result, context);
         }
 
     }
@@ -356,7 +360,7 @@ public final class OpenTelemetryObserver implements PipelineObserver {
             }
             // The values the step recorded, which a span of its own would carry
             run.span.addEvent(name, attributes.putAll(attributes(result.attributes())).build());
-            run.recordStep(name, result);
+            run.recordStep(name, result, run.context);
         }
 
     }
