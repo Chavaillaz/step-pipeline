@@ -172,14 +172,12 @@ public final class MicrometerObserver implements PipelineObserver {
 
         @Override
         public ObservationScope outside() {
-            Observation observation = before != null ? before : new NullObservation(registry).start();
-            Observation.Scope outside = observation.openScope();
-            // The span current before may be one of no observation, such as the one of a server
-            ObservationScope restored = OpenTelemetryContext.makeCurrent(contextBefore);
-            return () -> {
-                restored.close();
-                outside.close();
-            };
+            ObservationScope outside = new ObservedScope(
+                    before != null ? before : new NullObservation(registry).start());
+            // The span current before may be one of no observation, such as the one of a server. When its context
+            // cannot be made current again, the scope just opened still has to be closed
+            return new Scopes(outside, Guard.get("make the span around the step current",
+                    () -> OpenTelemetryContext.makeCurrent(contextBefore), ObservationScope.noop()));
         }
 
     }
