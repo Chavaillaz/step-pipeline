@@ -291,7 +291,8 @@ public final class PipelineOptions {
 
         /**
          * Sets whether consecutive steps with nothing to show, such as succeeded steps without attributes, are
-         * counted ({@code ✔ 38 steps 12 ms}) rather than listed, which they are by default.
+         * counted ({@code ✔ 38 steps 12 ms}) rather than listed, which they are by default. The time shown is the one
+         * during which they ran, those running at once not adding up.
          *
          * @param collapseSteps {@code true} to count them
          * @return This builder
