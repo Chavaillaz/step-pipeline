@@ -312,6 +312,30 @@ class FuturePipelineNestedTest {
             assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
         }
 
+        @Test
+        @DisplayName("Puts the name and key of the outer run in MDC for the conditions of the nested run, with its step")
+        void putsOuterStepInMdc() {
+            AtomicReference<@Nullable Map<String, String>> fields = new AtomicReference<>();
+            CompletableFuture<Void> late = new CompletableFuture<>();
+            FuturePipeline<Integer, Integer> nested = FuturePipeline.<Integer>builder("order-validation")
+                    .options(options)
+                    .step("lookup", amount -> late)
+                    .step("alert", amount -> completedFuture(null))
+                    .when(amount -> {
+                        fields.set(MDC.getCopyOfContextMap());
+                        return true;
+                    })
+                    .build();
+
+            CompletableFuture<Integer> run = intake(nested).run("4");
+            late.complete(null);
+
+            assertThat(run).isCompletedWithValue(5);
+            assertThat(fields.get()).containsOnly(entry("pipeline.name", "order-intake"),
+                    entry("pipeline.key", "ORD-4"), entry("pipeline.step", "validate"));
+            assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
+        }
+
     }
 
 }

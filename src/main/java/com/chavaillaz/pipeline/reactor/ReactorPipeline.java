@@ -176,7 +176,7 @@ public final class ReactorPipeline<I, O> {
             if (condition != null && journal.mayStart(step.kind())) {
                 boolean applies;
                 try {
-                    applies = condition.test(value);
+                    applies = journal.test(condition, value);
                 } catch (Throwable error) {
                     StepRecord record = journal.startStep(step.name(), step.kind());
                     ReactorSteps.throwIfFatal(journal, record, error);

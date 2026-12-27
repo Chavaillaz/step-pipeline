@@ -22,6 +22,7 @@ import com.chavaillaz.pipeline.PipelineResult;
 import com.chavaillaz.pipeline.RejectionPolicy;
 import com.chavaillaz.pipeline.RunReport;
 import com.chavaillaz.pipeline.StepOutcome;
+import com.chavaillaz.pipeline.StepPredicate;
 import com.chavaillaz.pipeline.StepResult;
 import com.chavaillaz.pipeline.observer.ObservationScope;
 import com.chavaillaz.pipeline.observer.RunObservation;
@@ -177,6 +178,24 @@ public final class RunJournal {
             mdc.close();
             observed.close();
         };
+    }
+
+    /**
+     * Tests the condition of a step within the run, which its calls and its log lines then belong to: an asynchronous
+     * run comes to it outside of its scope, on the thread the step before ended on.
+     *
+     * @param condition The condition
+     * @param value     The value the step is given
+     * @return Whether the condition holds
+     * @throws Exception If the condition cannot be evaluated
+     */
+    public boolean test(StepPredicate<Object> condition, @Nullable Object value) throws Exception {
+        ObservationScope scope = enter();
+        try {
+            return condition.test(value);
+        } finally {
+            scope.close();
+        }
     }
 
     /**

@@ -12,12 +12,15 @@ import static java.util.concurrent.CompletableFuture.failedFuture;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
@@ -33,6 +36,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 
 import com.chavaillaz.pipeline.EndlessException;
 import com.chavaillaz.pipeline.ManualTicker;
@@ -342,6 +346,32 @@ class FuturePipelineTest {
             assertThat(outcomes(writer.reports().getFirst())).containsExactly(tuple("alert", FAILED));
             assertThat(outcomes(rejecting.evaluate(5).join().report()))
                     .containsExactly(tuple("known", REJECTED), tuple("positive", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Puts the name and key of the run in MDC for its conditions, and removes them even when one throws")
+        void putsFieldsDuringConditions() {
+            List<Map<String, String>> fields = new ArrayList<>();
+            CompletableFuture<Void> late = new CompletableFuture<>();
+            FuturePipeline<String, String> pipeline = FuturePipeline.<String>builder("intake")
+                    .options(options)
+                    .key(value -> "ORD-" + value)
+                    .step("lookup", value -> late)
+                    .when(value -> fields.add(MDC.getCopyOfContextMap()))
+                    .step("alert", value -> completedFuture(null))
+                    .when(value -> {
+                        fields.add(MDC.getCopyOfContextMap());
+                        throw new IllegalStateException("No threshold");
+                    })
+                    .build();
+
+            CompletableFuture<String> run = pipeline.run("4");
+            late.complete(null);
+
+            assertThat(failure(run)).hasMessage("No threshold");
+            assertThat(fields).hasSize(2).allSatisfy(seen -> assertThat(seen)
+                    .containsOnly(entry("pipeline.name", "intake"), entry("pipeline.key", "ORD-4")));
+            assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
         }
 
         @Test

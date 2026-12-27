@@ -23,6 +23,7 @@ import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.Scope;
 import io.opentelemetry.sdk.testing.junit5.OpenTelemetryExtension;
+import io.opentelemetry.sdk.trace.data.SpanData;
 import io.smallrye.mutiny.Uni;
 import org.apache.logging.log4j.Level;
 import org.jspecify.annotations.Nullable;
@@ -42,6 +43,7 @@ import com.chavaillaz.pipeline.LogCapture;
 import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.StepContext;
+import com.chavaillaz.pipeline.StepPredicate;
 import com.chavaillaz.pipeline.future.FuturePipeline;
 import com.chavaillaz.pipeline.mutiny.MutinyPipeline;
 import com.chavaillaz.pipeline.observer.PipelineObserver;
@@ -284,19 +286,96 @@ class MicrometerObserverTest {
         assertThat(registry.getCurrentObservationScope()).isNull();
     }
 
-    @Test
-    @DisplayName("Leaves the observation around a run current in its steps when the registry observes no run")
-    void leavesObservationAround() {
-        registry.observationConfig().observationPredicate((name, context) -> name.equals("server"));
+    @ParameterizedTest(name = "Observations of steps: {0}")
+    @ValueSource(booleans = {true, false})
+    @DisplayName("Makes the observation of an asynchronous run current in its conditions, whatever their thread")
+    void makesRunCurrentInConditions(boolean stepObservations) {
+        PipelineOptions options =
+                options(MicrometerObserver.builder(registry).stepObservations(stepObservations).build());
         List<String> current = new CopyOnWriteArrayList<>();
-        ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("reactor")
-                .options(options(MicrometerObserver.builder(registry).stepObservations(false).build()))
-                .step("work", value -> Mono.fromRunnable(() -> current.add(currentName())))
+        StepPredicate<String> condition = value -> current.add(currentName());
+
+        Observation.createNotStarted("server", registry).observe(() -> {
+            CompletableFuture<Void> late = new CompletableFuture<>();
+            CompletableFuture<String> future = FuturePipeline.<String>builder("future")
+                    .options(options)
+                    .step("wait", value -> late).when(condition)
+                    .step("work", value -> CompletableFuture.completedFuture(null)).when(condition)
+                    .build()
+                    .run("value");
+            late.complete(null);
+            future.join();
+            ReactorPipeline.<String>builder("reactor")
+                    .options(options)
+                    .step("wait", value -> Mono.empty()).when(condition)
+                    .step("work", value -> Mono.empty()).when(condition)
+                    .build()
+                    .run("value")
+                    .block();
+            MutinyPipeline.<String>builder("mutiny")
+                    .options(options)
+                    .step("wait", value -> Uni.createFrom().voidItem()).when(condition)
+                    .step("work", value -> Uni.createFrom().voidItem()).when(condition)
+                    .build()
+                    .run("value")
+                    .await().indefinitely();
+            current.add(currentName());
+        });
+
+        assertThat(current).containsExactly("future", "future", "reactor", "reactor", "mutiny", "mutiny", "server");
+        assertThat(registry.getCurrentObservationScope()).isNull();
+    }
+
+    @Test
+    @DisplayName("Leaves a step without an observation within the span another observer gives it after its condition")
+    void leavesSpanAfterCondition() {
+        registry.observationConfig().observationHandler(new Bridge());
+        AtomicReference<Span> current = new AtomicReference<>();
+        FuturePipeline<String, String> pipeline = FuturePipeline.<String>builder("intake")
+                .options(PipelineOptions.builder()
+                        .summaryWriter(report -> {
+                        })
+                        .observer(OpenTelemetryObserver.of(OTEL.getOpenTelemetry()))
+                        .observer(MicrometerObserver.builder(registry).stepObservations(false).build())
+                        .build())
+                .step("work", value -> {
+                    current.set(Span.current());
+                    return CompletableFuture.completedFuture(null);
+                }).when(value -> true)
                 .build();
 
-        Observation.createNotStarted("server", registry).observe(() -> pipeline.run("value").block());
+        pipeline.run("value").join();
 
-        assertThat(current).containsExactly("server");
+        assertThat(OTEL.getSpans())
+                .filteredOn(span -> span.getSpanId().equals(current.get().getSpanContext().getSpanId()))
+                .extracting(SpanData::getName)
+                .containsExactly("work");
+    }
+
+    @Test
+    @DisplayName("Leaves the observation around a run current in all its code when the registry observes no run")
+    void leavesObservationAround() {
+        registry.observationConfig().observationPredicate((name, context) -> name.equals("server"));
+        PipelineOptions options = options(MicrometerObserver.builder(registry).stepObservations(false).build());
+        List<String> current = new CopyOnWriteArrayList<>();
+        Runnable call = () -> current.add(currentName());
+        StepPredicate<String> condition = value -> current.add(currentName());
+
+        Observation.createNotStarted("server", registry).observe(() -> {
+            Pipeline.<String>builder("blocking")
+                    .options(options)
+                    .step("work", value -> call.run()).when(condition)
+                    .build()
+                    .run("value");
+            ReactorPipeline.<String>builder("reactor")
+                    .options(options)
+                    .step("work", value -> Mono.fromRunnable(call)).when(condition)
+                    .build()
+                    .run("value")
+                    .block();
+        });
+
+        assertThat(current).containsExactly("server", "server", "server", "server");
     }
 
     @Test

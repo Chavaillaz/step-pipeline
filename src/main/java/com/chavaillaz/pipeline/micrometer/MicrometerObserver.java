@@ -185,6 +185,22 @@ public final class MicrometerObserver implements PipelineObserver {
     }
 
     /**
+     * Two scopes closed as one.
+     *
+     * @param outer The scope opened first, closed last
+     * @param inner The scope opened within it
+     */
+    private record Scopes(ObservationScope outer, ObservationScope inner) implements ObservationScope {
+
+        @Override
+        public void close() {
+            inner.close();
+            outer.close();
+        }
+
+    }
+
+    /**
      * The observation of a run, and the thread running the code of the run within it, if any.
      */
     private final class RunObserved implements RunObservation {
@@ -215,12 +231,14 @@ public final class MicrometerObserver implements PipelineObserver {
 
         @Override
         public ObservationScope makeCurrent() {
+            if (observation.isNoop()) {
+                // As for its steps, a run the registry does not observe leaves current the observation around it
+                return ObservationScope.noop();
+            }
             ObservationScope scope = new ObservedScope(observation);
-            thread.set(Thread.currentThread());
-            return () -> {
-                thread.set(null);
-                scope.close();
-            };
+            // A condition is tested in a scope of its own, which leaves the thread within the one of the run, if any
+            return thread.compareAndSet(null, Thread.currentThread())
+                    ? new Scopes(scope, () -> thread.set(null)) : scope;
         }
 
         @Override

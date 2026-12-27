@@ -42,6 +42,7 @@ import com.chavaillaz.pipeline.ManualTicker;
 import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.StepContext;
+import com.chavaillaz.pipeline.StepPredicate;
 import com.chavaillaz.pipeline.mutiny.MutinyPipeline;
 import com.chavaillaz.pipeline.reactor.ReactorPipeline;
 
@@ -494,6 +495,26 @@ class OpenTelemetryObserverTest {
 
         assertThat(span("validation").getParentSpanId()).isEqualTo(span("validate").getSpanId());
         assertThat(span("format").getParentSpanId()).isEqualTo(span("validation").getSpanId());
+    }
+
+    @Test
+    @DisplayName("Makes the span of a reactive run current in its conditions, nested in a step or not")
+    void makesRunCurrentInConditions() {
+        List<String> current = new CopyOnWriteArrayList<>();
+        StepPredicate<String> condition = value -> current.add(Span.current().getSpanContext().getSpanId());
+        ReactorPipeline<String, String> validation = ReactorPipeline.<String>builder("validation")
+                .options(options(observer()))
+                .step("format", value -> Mono.empty()).when(condition)
+                .build();
+        ReactorPipeline<String, String> intake = ReactorPipeline.<String>builder("intake")
+                .options(options(observer()))
+                .pipeline("validate", validation)
+                .step("persist", value -> Mono.empty()).when(condition)
+                .build();
+
+        StepVerifier.create(intake.run("value")).expectNext("value").verifyComplete();
+
+        assertThat(current).containsExactly(span("validation").getSpanId(), span("intake").getSpanId());
     }
 
     @Test
