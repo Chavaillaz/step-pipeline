@@ -12,6 +12,7 @@ import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -45,6 +46,7 @@ import com.chavaillaz.pipeline.Pipeline;
 import com.chavaillaz.pipeline.PipelineOptions;
 import com.chavaillaz.pipeline.StepContext;
 import com.chavaillaz.pipeline.StepPredicate;
+import com.chavaillaz.pipeline.future.FuturePipeline;
 import com.chavaillaz.pipeline.mutiny.MutinyPipeline;
 import com.chavaillaz.pipeline.reactor.ReactorPipeline;
 
@@ -401,6 +403,54 @@ class OpenTelemetryObserverTest {
                 .containsExactlyInAnyOrder(tuple("succeeded", 1.5), tuple("rejected", 1.5));
     }
 
+    @ParameterizedTest(name = "Spans of steps: {0}")
+    @ValueSource(booleans = {true, false})
+    @DisplayName("Links the durations to the span of the run or of the step they measure, wherever it ends")
+    void linksDurations(boolean stepSpans) {
+        PipelineOptions options = options(OpenTelemetryObserver.builder(OTEL.getOpenTelemetry())
+                .stepSpans(stepSpans)
+                .build());
+        Scope server = tracer().spanBuilder("server").startSpan().makeCurrent();
+        try {
+            Pipeline.<String>builder("blocking")
+                    .options(options)
+                    .step("blocking step", value -> {
+                    })
+                    .build()
+                    .run("value");
+            CompletableFuture<Void> late = new CompletableFuture<>();
+            CompletableFuture<String> future = FuturePipeline.<String>builder("future")
+                    .options(options)
+                    .step("future step", value -> late)
+                    .build()
+                    .run("value");
+            late.complete(null);
+            future.join();
+            ReactorPipeline.<String>builder("reactor")
+                    .options(options)
+                    .step("reactor step", value -> Mono.empty())
+                    .build()
+                    .run("value")
+                    .block();
+            MutinyPipeline.<String>builder("mutiny")
+                    .options(options)
+                    .step("mutiny step", value -> Uni.createFrom().voidItem())
+                    .build()
+                    .run("value")
+                    .await().indefinitely();
+        } finally {
+            server.close();
+        }
+
+        // Collected once, which takes the exemplars out of the histograms
+        List<MetricData> metrics = OTEL.getMetrics();
+        for (String pipeline : List.of("blocking", "future", "reactor", "mutiny")) {
+            String step = stepSpans ? pipeline + " step" : pipeline;
+            assertThat(linked(metrics, "pipeline.run.duration", pipeline)).containsExactly(span(pipeline).getSpanId());
+            assertThat(linked(metrics, "pipeline.step.duration", pipeline)).containsExactly(span(step).getSpanId());
+        }
+    }
+
     @Test
     @DisplayName("Records no duration when the metrics are left out")
     void leavesMetricsOut() {
@@ -426,6 +476,18 @@ class OpenTelemetryObserverTest {
                 .filter(metric -> metric.getName().equals(name))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("No metric " + name));
+    }
+
+    /**
+     * Gives the spans the durations of a pipeline link to through their exemplars.
+     */
+    List<String> linked(List<MetricData> metrics, String name, String pipeline) {
+        return metrics.stream()
+                .filter(metric -> metric.getName().equals(name))
+                .flatMap(metric -> points(metric, pipeline).stream())
+                .flatMap(point -> point.getExemplars().stream())
+                .map(exemplar -> exemplar.getSpanContext().getSpanId())
+                .toList();
     }
 
     List<HistogramPointData> points(MetricData metric, String pipeline) {

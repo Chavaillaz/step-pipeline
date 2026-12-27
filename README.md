@@ -630,7 +630,7 @@ of the one of its run, both named after what they run:
   MDC links it to its trace.
 - The histograms `pipeline.run.duration` and `pipeline.step.duration`, in seconds, by `pipeline.name`,
   `pipeline.step` and `pipeline.outcome`, give the rejection rate of each rule and the time each step takes on
-  dashboards, rather than counting lines of logs.
+  dashboards, rather than counting lines of logs. Their exemplars link to the span of the run or step they measure.
 - `OpenTelemetryObserver.builder(openTelemetry).stepSpans(false)` records the steps as events of the span of their
   run, with their attributes, when the volume of the traces matters as much as the one of the logs, and
   `metrics(false)` leaves the histograms out. Without step spans, a rejected step gives an event named after it
