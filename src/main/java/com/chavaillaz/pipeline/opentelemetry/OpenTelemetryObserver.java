@@ -49,9 +49,10 @@ import com.chavaillaz.pipeline.observer.StepStart;
  * the event {@code pipeline.rejected} with its reason, and leaves the status unset, so that the error rate of the
  * traces does not count it. The attributes the steps record are added to their spans, or to their events.
  * <p>
- * In an asynchronous pipeline, the span of a step is current while its function is called and its publisher
- * subscribed, not in the operators after it. A Reactor pipeline also writes it into the context of the subscription,
- * for the Reactor instrumentation of OpenTelemetry when the application has it.
+ * In an asynchronous pipeline, the span of a step, or the one of its run when the steps have none, is current while
+ * the function of the step is called and its publisher subscribed, not in the operators after it. A Reactor pipeline
+ * also writes it into the context of the subscription, for the Reactor instrumentation of OpenTelemetry when the
+ * application has it.
  */
 // The module requires OpenTelemetry statically, not transitively, so that an application not using it needs it at
 // no point: one using this type requires OpenTelemetry itself
@@ -337,6 +338,11 @@ public final class OpenTelemetryObserver implements PipelineObserver {
         @Override
         public ObservationScope makeCurrent() {
             return run.makeCurrent();
+        }
+
+        @Override
+        public Map<Object, Object> contextEntries() {
+            return ReactorInstrumentation.entries(run.context);
         }
 
         @Override
