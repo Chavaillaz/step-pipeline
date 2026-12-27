@@ -618,6 +618,34 @@ class OpenTelemetryObserverTest {
         }
     }
 
+    @ParameterizedTest(name = "Spans of steps: {0}")
+    @ValueSource(booleans = {true, false})
+    @DisplayName("Runs what a step of a body calls as soon as it is requested within its span, or the one of its run, "
+            + "under the Reactor instrumentation")
+    void requestsWithinReactorContext(boolean stepSpans) {
+        ContextPropagationOperator operator = ContextPropagationOperator.create();
+        operator.registerOnEachOperator();
+        Scope server = tracer().spanBuilder("server").startSpan().makeCurrent();
+        try {
+            AtomicReference<SpanContext> current = new AtomicReference<>();
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("reactive")
+                    .options(options(OpenTelemetryObserver.builder(OTEL.getOpenTelemetry())
+                            .stepSpans(stepSpans)
+                            .build()))
+                    .body((value, run) -> Mono.fromCallable(() -> {
+                        current.set(Span.current().getSpanContext());
+                        return value;
+                    }).transform(run.step("call")));
+
+            StepVerifier.create(pipeline.run("value")).expectNext("value").verifyComplete();
+
+            assertThat(current.get()).isEqualTo(span(stepSpans ? "call" : "reactive").getSpanContext());
+        } finally {
+            server.close();
+            operator.resetOnEachOperator();
+        }
+    }
+
     @Test
     @DisplayName("Gives the entries the Reactor instrumentation stores for a context")
     void givesStoredEntries() {

@@ -88,16 +88,15 @@ final class ReactorSteps {
                     throw error;
                 }
             });
-            Map<Object, Object> entries = record.contextEntries();
-            if (!entries.isEmpty()) {
-                current = current.contextWrite(context -> withEntries(context, entries));
-            }
-            return current
+            Mono<T> recorded = current
                     .doOnSuccess(value -> record.succeed())
                     .doOnError(record::end)
                     .doOnCancel(record::cancel)
                     .onErrorResume(error -> record.outcome() == StepOutcome.REJECTED && record.continuesRun(),
                             error -> Mono.empty());
+            // Written last, for the operators above too: onErrorResume requests the publisher, whose code may run then
+            Map<Object, Object> entries = record.contextEntries();
+            return entries.isEmpty() ? recorded : recorded.contextWrite(context -> withEntries(context, entries));
         });
     }
 
