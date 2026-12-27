@@ -21,6 +21,8 @@ import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.observation.contextpropagation.ObservationThreadLocalAccessor;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.context.Context;
+import io.opentelemetry.context.ContextKey;
+import io.opentelemetry.context.ContextStorage;
 import io.opentelemetry.context.Scope;
 import io.opentelemetry.sdk.testing.junit5.OpenTelemetryExtension;
 import io.opentelemetry.sdk.trace.data.SpanData;
@@ -511,6 +513,47 @@ class MicrometerObserverTest {
         assertThat(registry.getCurrentObservationScope()).isNull();
     }
 
+    @Test
+    @DisplayName("Gives back the observation around a step, if any, once a call emits within one of its own")
+    void givesBackObservation() {
+        List<String> after = new ArrayList<>();
+        ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("reactive")
+                .options(options(MicrometerObserver.of(registry)))
+                .body((input, run) -> Mono.<String>create(sink -> Observation
+                                .createNotStarted("call", registry)
+                                .observe(() -> sink.success(input)))
+                        .transform(run.step("lookup"))
+                        .doOnNext(value -> after.add(currentName())));
+
+        Observation.createNotStarted("server", registry).observe(() -> pipeline.run("value").block());
+        pipeline.run("value").block();
+
+        // Micrometer gives the name null to the observation standing for none
+        assertThat(after).containsExactly("server", "null");
+        assertThat(registry.getCurrentObservationScope()).isNull();
+    }
+
+    @Test
+    @DisplayName("Leaves no span on the thread when the context around a step cannot be made current again")
+    void leavesNoSpanWithoutContext() {
+        registry.observationConfig().observationHandler(new Bridge());
+        ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("reactive")
+                .options(options(MicrometerObserver.of(registry)))
+                .flatMap("lookup", value -> Mono.<String>create(sink -> Observation
+                        .createNotStarted("call", registry)
+                        .observe(() -> sink.success(value))))
+                .build();
+
+        Context refused = new Refused();
+        Scope scope = ContextStorage.get().attach(refused);
+        try {
+            assertThat(pipeline.run("value").block()).isEqualTo("value");
+            assertThat(Context.current()).isSameAs(refused);
+        } finally {
+            scope.close();
+        }
+    }
+
     /**
      * Gives the name of the observation current on this thread, that of what it runs for the ones of a pipeline.
      */
@@ -551,6 +594,28 @@ class MicrometerObserverTest {
         @Override
         public boolean supportsContext(Observation.Context context) {
             return true;
+        }
+
+    }
+
+    /**
+     * A context that nothing makes current again, as the storage an application brings may refuse one.
+     */
+    record Refused() implements Context {
+
+        @Override
+        public <V> @Nullable V get(ContextKey<V> key) {
+            return Context.root().get(key);
+        }
+
+        @Override
+        public <V> Context with(ContextKey<V> key, V value) {
+            return Context.root().with(key, value);
+        }
+
+        @Override
+        public Scope makeCurrent() {
+            throw new IllegalStateException("Refused");
         }
 
     }
