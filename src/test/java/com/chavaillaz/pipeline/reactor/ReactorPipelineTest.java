@@ -16,6 +16,7 @@ import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
@@ -282,6 +283,29 @@ class ReactorPipelineTest {
                     .assertNext(result -> assertThat(outcomes(result.report()))
                             .containsExactly(tuple("known", REJECTED), tuple("positive", SUCCEEDED)))
                     .verifyComplete();
+        }
+
+        @Test
+        @DisplayName("Puts the name and key of the run in MDC for its conditions, and removes them even when one throws")
+        void putsFieldsDuringConditions() {
+            List<Map<String, String>> fields = new ArrayList<>();
+            ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("intake")
+                    .options(options)
+                    .key(value -> "ORD-" + value)
+                    .step("lookup", value -> Mono.empty())
+                    .when(value -> fields.add(MDC.getCopyOfContextMap()))
+                    .step("alert", value -> Mono.empty())
+                    .when(value -> {
+                        fields.add(MDC.getCopyOfContextMap());
+                        throw new IllegalStateException("No threshold");
+                    })
+                    .build();
+
+            StepVerifier.create(pipeline.run("4")).verifyErrorMessage("No threshold");
+
+            assertThat(fields).hasSize(2).allSatisfy(seen -> assertThat(seen)
+                    .containsOnly(entry("pipeline.name", "intake"), entry("pipeline.key", "ORD-4")));
+            assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
         }
 
         @Test

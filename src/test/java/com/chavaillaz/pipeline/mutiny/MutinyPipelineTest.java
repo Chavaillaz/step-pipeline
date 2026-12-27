@@ -15,6 +15,7 @@ import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -316,6 +317,29 @@ class MutinyPipelineTest {
             assertThat(outcomes(writer.reports().getFirst())).containsExactly(tuple("alert", FAILED));
             assertThat(outcomes(rejecting.evaluate(5).await().indefinitely().report()))
                     .containsExactly(tuple("known", REJECTED), tuple("positive", SUCCEEDED));
+        }
+
+        @Test
+        @DisplayName("Puts the name and key of the run in MDC for its conditions, and removes them even when one throws")
+        void putsFieldsDuringConditions() {
+            List<Map<String, String>> fields = new ArrayList<>();
+            MutinyPipeline<String, String> pipeline = MutinyPipeline.<String>builder("intake")
+                    .options(options)
+                    .key(value -> "ORD-" + value)
+                    .step("lookup", value -> Uni.createFrom().voidItem())
+                    .when(value -> fields.add(MDC.getCopyOfContextMap()))
+                    .step("alert", value -> Uni.createFrom().voidItem())
+                    .when(value -> {
+                        fields.add(MDC.getCopyOfContextMap());
+                        throw new IllegalStateException("No threshold");
+                    })
+                    .build();
+
+            subscribe(pipeline.run("4")).awaitFailure().assertFailedWith(IllegalStateException.class, "No threshold");
+
+            assertThat(fields).hasSize(2).allSatisfy(seen -> assertThat(seen)
+                    .containsOnly(entry("pipeline.name", "intake"), entry("pipeline.key", "ORD-4")));
+            assertThat(MDC.getCopyOfContextMap()).isNullOrEmpty();
         }
 
         @Test

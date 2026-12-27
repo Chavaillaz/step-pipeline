@@ -172,7 +172,7 @@ public final class MutinyPipeline<I extends @Nullable Object, O extends @Nullabl
             if (condition != null && journal.mayStart(step.kind())) {
                 boolean applies;
                 try {
-                    applies = condition.test(value);
+                    applies = journal.test(condition, value);
                 } catch (Throwable error) {
                     StepRecord record = journal.startStep(step.name(), step.kind());
                     record.end(error);
