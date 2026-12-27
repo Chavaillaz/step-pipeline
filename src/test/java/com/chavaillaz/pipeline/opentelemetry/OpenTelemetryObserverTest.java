@@ -33,6 +33,8 @@ import io.smallrye.mutiny.Uni;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
@@ -517,16 +519,20 @@ class OpenTelemetryObserverTest {
         assertThat(current).containsExactly(span("validation").getSpanId(), span("intake").getSpanId());
     }
 
-    @Test
-    @DisplayName("Writes the span of a step into the context of the subscription for the Reactor instrumentation")
-    void writesReactorContext() {
+    @ParameterizedTest(name = "Spans of steps: {0}")
+    @ValueSource(booleans = {true, false})
+    @DisplayName("Writes the span of a step, or of its run without one, into the context of the subscription for the "
+            + "Reactor instrumentation")
+    void writesReactorContext(boolean stepSpans) {
         ContextPropagationOperator operator = ContextPropagationOperator.create();
         operator.registerOnEachOperator();
         try {
             Span outer = tracer().spanBuilder("outer").startSpan();
             AtomicReference<SpanContext> parentOfNested = new AtomicReference<>();
             ReactorPipeline<String, String> pipeline = ReactorPipeline.<String>builder("reactive")
-                    .options(options(observer()))
+                    .options(options(OpenTelemetryObserver.builder(OTEL.getOpenTelemetry())
+                            .stepSpans(stepSpans)
+                            .build()))
                     .flatMap("call", value -> Mono.just(value).map(found -> {
                         Span nested = tracer().spanBuilder("nested").startSpan();
                         parentOfNested.set(Span.current().getSpanContext());
@@ -542,8 +548,9 @@ class OpenTelemetryObserverTest {
                     .verifyComplete();
             outer.end();
 
-            assertThat(parentOfNested.get()).isEqualTo(span("call").getSpanContext());
-            assertThat(span("nested").getParentSpanId()).isEqualTo(span("call").getSpanId());
+            SpanData parent = span(stepSpans ? "call" : "reactive");
+            assertThat(parentOfNested.get()).isEqualTo(parent.getSpanContext());
+            assertThat(span("nested").getParentSpanId()).isEqualTo(parent.getSpanId());
         } finally {
             operator.resetOnEachOperator();
         }

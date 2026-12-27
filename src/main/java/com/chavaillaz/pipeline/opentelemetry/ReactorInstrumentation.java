@@ -24,7 +24,7 @@ final class ReactorInstrumentation {
     /**
      * Gives the entries making a context current for the operators of the instrumentation.
      *
-     * @param context The context of the step
+     * @param context The context of the step, or of its run when the step has no span
      * @return The entries, none without the instrumentation
      */
     static Map<Object, Object> entries(Context context) {
