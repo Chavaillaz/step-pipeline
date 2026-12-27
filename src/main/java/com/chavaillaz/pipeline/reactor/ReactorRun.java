@@ -117,6 +117,7 @@ public interface ReactorRun {
      * @param key   The name of the value
      * @param value The value
      * @return This run
+     * @see StepContext#attribute(String, Object)
      */
     ReactorRun attribute(String key, @Nullable Object value);
 

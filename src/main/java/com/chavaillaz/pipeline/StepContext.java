@@ -7,7 +7,8 @@ import com.chavaillaz.pipeline.internal.CurrentStep;
 /**
  * The step running, through which it says more than whether it worked, without logging a line of its own.
  * <p>
- * What it records is only kept while the step runs: once it ended, the step is reported as it was.
+ * What it records is only kept while the step runs, nothing being added to the step once it ended. The values given are
+ * not copied: one that a later step changes is shown in the summary as that step left it.
  */
 public interface StepContext {
 
@@ -39,6 +40,9 @@ public interface StepContext {
     /**
      * Records a value, shown next to the step in the summary, written as a field of the summary event, and added to
      * the span of the step. A key recorded again keeps the latest value.
+     * <p>
+     * The value is turned into text when the step ends for its span, and when the run ends for the summary: pass a
+     * copy or the text of one that changes meanwhile, such as a list that a later step empties.
      *
      * @param key   The name of the value, such as {@code customer}
      * @param value The value
