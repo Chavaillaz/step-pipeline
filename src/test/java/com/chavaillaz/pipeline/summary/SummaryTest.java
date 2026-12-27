@@ -376,6 +376,23 @@ class SummaryTest {
         }
 
         @Test
+        @DisplayName("Shows the type of a rejection without a reason, thrown outside of the steps after them")
+        void showsRejectionWithoutReason() {
+            Pipeline<Integer, Integer> validation = Pipeline.<Integer>builder("order-validation")
+                    .options(PipelineOptions.builder().ticker(ticker).build())
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .body((amount, run) -> {
+                        run.check("amount", () -> amount > 0, "amount must be positive");
+                        throw new RejectedException(new IllegalArgumentException().getMessage());
+                    });
+
+            validation.evaluate(-3);
+
+            assertThat(logs.message("com.chavaillaz.pipeline.order-validation")).isEqualTo("order-validation "
+                    + "rejected by amount in <0.1 ms (RejectedException): ✘ amount <0.1 ms (amount must be positive)");
+        }
+
+        @Test
         @DisplayName("Writes a value whose text cannot be given as the exception giving it failed with")
         void writesFailingValue() {
             Object failing = new Object() {

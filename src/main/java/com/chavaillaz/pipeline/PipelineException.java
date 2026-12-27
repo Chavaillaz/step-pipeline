@@ -20,11 +20,11 @@ public class PipelineException extends RuntimeException {
     /**
      * Creates an exception thrown by a run.
      *
-     * @param message The description of the run and of how it ended
+     * @param message The description of the run and of how it ended, if any
      * @param cause   The exception the run ended with
      * @param report  The report of the run, if known
      */
-    public PipelineException(String message, @Nullable Throwable cause, @Nullable RunReport report) {
+    public PipelineException(@Nullable String message, @Nullable Throwable cause, @Nullable RunReport report) {
         super(message, cause);
         this.report = report;
     }
