@@ -7,6 +7,7 @@ import org.jspecify.annotations.Nullable;
 
 import com.chavaillaz.pipeline.RejectedException;
 import com.chavaillaz.pipeline.StepCondition;
+import com.chavaillaz.pipeline.StepContext;
 import com.chavaillaz.pipeline.StepSupplier;
 
 /**
@@ -100,6 +101,7 @@ public interface FutureRun {
      * @param key   The name of the value
      * @param value The value
      * @return This run
+     * @see StepContext#attribute(String, Object)
      */
     FutureRun attribute(String key, @Nullable Object value);
 

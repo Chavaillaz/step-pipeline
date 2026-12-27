@@ -118,6 +118,7 @@ public interface MutinyRun {
      * @param key   The name of the value
      * @param value The value
      * @return This run
+     * @see StepContext#attribute(String, Object)
      */
     MutinyRun attribute(String key, @Nullable Object value);
 
