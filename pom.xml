@@ -43,10 +43,10 @@
         <maven.compiler.failOnWarning>true</maven.compiler.failOnWarning>
         <!-- The versions of the APIs the integrations are built on, which a build of the code quality workflow
              replaces with the oldest ones the README supports -->
-        <reactor.version>2026.0.0</reactor.version>
+        <reactor.version>2026.0.1</reactor.version>
         <mutiny.version>3.3.2</mutiny.version>
-        <opentelemetry.version>1.68.0</opentelemetry.version>
-        <micrometer.version>1.18.0</micrometer.version>
+        <opentelemetry.version>1.69.1</opentelemetry.version>
+        <micrometer.version>1.18.1</micrometer.version>
         <!-- The Reactor instrumentation of OpenTelemetry the tests run the context of a step through, whose version
              follows the one of OpenTelemetry -->
         <opentelemetry-reactor.version>2.34.0-alpha</opentelemetry-reactor.version>
@@ -257,7 +257,7 @@
                      needs the same JDK, otherwise fails on an older one in words that do not name it -->
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-enforcer-plugin</artifactId>
-                <version>3.7.0</version>
+                <version>3.8.0</version>
                 <executions>
                     <execution>
                         <id>enforce-build</id>
@@ -331,7 +331,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
-                <version>3.6.1</version>
+                <version>3.7.0</version>
                 <configuration>
                     <!-- Run on the class path, where the tests are compiled (see maven-compiler-plugin) -->
                     <useModulePath>false</useModulePath>
@@ -348,7 +348,7 @@
                     <dependency>
                         <groupId>com.puppycrawl.tools</groupId>
                         <artifactId>checkstyle</artifactId>
-                        <version>14.5.0</version>
+                        <version>14.6.0</version>
                     </dependency>
                 </dependencies>
                 <configuration>
@@ -371,7 +371,7 @@
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>versions-maven-plugin</artifactId>
-                <version>2.25.3</version>
+                <version>2.26.0</version>
                 <configuration>
                     <rulesUri>file:///${project.basedir}/versions.xml</rulesUri>
                 </configuration>
@@ -412,7 +412,7 @@
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-source-plugin</artifactId>
-                        <version>3.4.0</version>
+                        <version>3.5.0</version>
                         <executions>
                             <execution>
                                 <id>attach-sources</id>
@@ -525,7 +525,7 @@
                     <plugin>
                         <groupId>org.pitest</groupId>
                         <artifactId>pitest-maven</artifactId>
-                        <version>1.30.2</version>
+                        <version>1.31.1</version>
                         <dependencies>
                             <dependency>
                                 <groupId>org.pitest</groupId>
