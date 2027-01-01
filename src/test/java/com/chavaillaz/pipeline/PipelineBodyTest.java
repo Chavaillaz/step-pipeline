@@ -14,6 +14,9 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -308,6 +311,134 @@ class PipelineBodyTest {
 
         assertThat(result).isInstanceOfSatisfying(PipelineResult.Failed.class,
                 failed -> assertThat(failed.step()).isEqualTo("call"));
+    }
+
+    @Test
+    @DisplayName("Rejects a run at the step whose rejection the body wrapped in another exception, throwing that one")
+    void rejectsAtWrappedStep() {
+        Pipeline<String, String> pipeline = Pipeline.<String>builder("wrapped")
+                .options(options)
+                .body((input, run) -> {
+                    try {
+                        run.check("credit", () -> false, "no credit");
+                    } catch (RejectedException rejection) {
+                        throw new IllegalArgumentException("order refused", rejection);
+                    }
+                    return input;
+                });
+
+        PipelineResult<String> result = pipeline.evaluate("value");
+
+        assertThat(result).isInstanceOfSatisfying(PipelineResult.Rejected.class,
+                rejected -> assertThat(rejected.reason()).isEqualTo("no credit"));
+        assertThat(result.report().decidingPaths()).containsExactly("credit");
+        assertThatThrownBy(result::orElseThrow)
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("order refused");
+    }
+
+    @Test
+    @DisplayName("Rejects a run at a step that another thread ran, whose rejection its future wraps")
+    void rejectsAtStepOfAnotherThread() {
+        Pipeline<String, Boolean> pipeline = Pipeline.<String>builder("submitted")
+                .options(options)
+                .body((input, run) -> {
+                    try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+                        return executor.submit(() -> run.check("credit", () -> false, "no credit")).get();
+                    }
+                });
+
+        PipelineResult<Boolean> result = pipeline.evaluate("value");
+
+        assertThat(result).isInstanceOf(PipelineResult.Rejected.class);
+        assertThat(result.report().decidingPaths()).containsExactly("credit");
+        assertThatThrownBy(result::orElseThrow)
+                .isInstanceOf(RejectedException.class)
+                .hasMessage("submitted rejected by credit: no credit")
+                .hasCauseInstanceOf(ExecutionException.class);
+    }
+
+    @Test
+    @DisplayName("Fails a run for the exception it ended with, rather than for a rejection the body handled before")
+    void failsAfterHandledRejection() {
+        IllegalStateException down = new IllegalStateException("Database down", new IOException("Connection reset"));
+        Pipeline<Boolean, String> pipeline = Pipeline.<Boolean>builder("unrelated")
+                .options(options)
+                .body((withinStep, run) -> {
+                    try {
+                        run.check("credit", () -> false, "no credit");
+                    } catch (RejectedException rejection) {
+                        run.note("no credit, paid at once");
+                    }
+                    if (withinStep) {
+                        run.step("persist", () -> {
+                            throw down;
+                        });
+                    }
+                    throw down;
+                });
+
+        PipelineResult<String> outside = pipeline.evaluate(false);
+        PipelineResult<String> within = pipeline.evaluate(true);
+
+        assertThat(List.of(outside, within)).allSatisfy(result -> {
+            assertThat(result).isInstanceOf(PipelineResult.Failed.class);
+            assertThat(result.report().reason()).isEqualTo("IllegalStateException: Database down");
+            assertThatThrownBy(result::orElseThrow).isSameAs(down);
+        });
+        assertThat(outside.report().decidingPaths()).isEmpty();
+        assertThat(within.report().decidingPaths()).containsExactly("persist");
+    }
+
+    @Test
+    @DisplayName("Fails a run for the rejection another run wrapped, rather than for one the body handled before")
+    void failsForRejectionOfAnotherRun() {
+        Pipeline<String, Boolean> billing = Pipeline.<String>builder("billing")
+                .options(options)
+                .body((input, run) -> {
+                    try {
+                        return run.check("quota", () -> false, "over quota");
+                    } catch (RejectedException rejection) {
+                        throw new IllegalStateException("billing refused", rejection);
+                    }
+                });
+        Pipeline<String, Boolean> intake = Pipeline.<String>builder("intake")
+                .options(options)
+                .body((input, run) -> {
+                    try {
+                        run.check("credit", () -> false, "no credit");
+                    } catch (RejectedException rejection) {
+                        run.note("no credit, paid at once");
+                    }
+                    return billing.run(input);
+                });
+
+        PipelineResult<Boolean> result = intake.evaluate("value");
+
+        assertThat(result).isInstanceOf(PipelineResult.Failed.class);
+        assertThat(result.report().reason()).isEqualTo("IllegalStateException: billing refused");
+        assertThat(result.report().decidingPaths()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Fails a run at the step failing with an exception that wraps the rejection of another one")
+    void failsAtStepWrappingRejection() {
+        Pipeline<String, String> pipeline = Pipeline.<String>builder("wrapping")
+                .options(options)
+                .body((input, run) -> run.step("order", () -> {
+                    try {
+                        run.check("credit", () -> false, "no credit");
+                    } catch (RejectedException rejection) {
+                        throw new IllegalArgumentException("order refused", rejection);
+                    }
+                    return input;
+                }));
+
+        PipelineResult<String> result = pipeline.evaluate("value");
+
+        assertThat(result).isInstanceOf(PipelineResult.Failed.class);
+        assertThat(outcomes(result.report())).containsExactly(tuple("order", FAILED), tuple("credit", REJECTED));
+        assertThat(result.report().decidingPaths()).containsExactly("order");
     }
 
     @Test

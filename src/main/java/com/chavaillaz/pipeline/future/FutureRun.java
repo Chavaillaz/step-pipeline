@@ -17,7 +17,8 @@ import com.chavaillaz.pipeline.StepSupplier;
  *         .thenCompose(customer -> run.step("price", () -> pricing.price(message, customer)))
  * }</pre>
  * A step is timed from the call of its code, which starts its stage, until the stage completes. Its code is not
- * called once the run ended, such as cancelled by its caller: the future of the step is cancelled then.
+ * called once the run ended, such as cancelled by its caller: the future of the step is cancelled then. Completed by
+ * the body, such as cancelled or timed out, the future of a step cancels the step, along with the run nested in it.
  */
 public interface FutureRun {
 

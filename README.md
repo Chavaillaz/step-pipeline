@@ -225,6 +225,9 @@ WARN  order-validation rejected by amount, currency in 0.3 ms
 ```
 
 Whatever the policy, a body catching the rejection of a step goes on, but the run still ends rejected by that step.
+So does a run whose body throws an exception wrapping that rejection: `run` then throws it unchanged, or as the cause of
+a `RejectedException` when it is checked, such as the `ExecutionException` of a step run on another thread. A
+[nested](#nested-pipelines) run fails its step with that exception instead.
 
 ### What a step says
 
@@ -389,8 +392,8 @@ java.net.SocketTimeoutException: Read timed out
 
 - **The level follows the outcome**: `INFO` when the run succeeded, `WARN` when it was rejected or cancelled,
   `ERROR` when it failed. A failure carries its exception, whose stack trace lands in the same event, while a
-  rejection carries none. A body failing with an exception that wraps the one of a step fails at that step: the
-  summary shows the exception of the step, while `pipeline.reason` and the stack trace show the wrapping one.
+  rejection carries none. A body failing with an exception that wraps the one a step failed with fails at that step:
+  the summary shows the exception of the step, while `pipeline.reason` and the stack trace show the wrapping one.
 - **A slow run**, taking longer than the duration given to `slowRun(...)` of the options, says so after its duration,
   and is logged at least at the level given with it, so that a run succeeding in 3 s rather than 50 ms is noticed
   without a dashboard: `order-intake [ORD-4714] succeeded in 3.12 s, slower than 1.00 s`. Durations are
@@ -593,7 +596,8 @@ FuturePipeline<OrderMessage, Order> intake = FuturePipeline.<OrderMessage>builde
   another thread starts its stage there, such as with `CompletableFuture.supplyAsync(supplier, executor)`.
 - The future of a run completed from outside, such as cancelled or timed out by `orTimeout`, cancels the run: its
   summary is written, the step running is cancelled, and no other step starts. The stage of that step is left
-  running, as other code may wait for it.
+  running, as other code may wait for it. In a body, the future of a step completed that way cancels the step, along
+  with the run nested in it.
 - Every exception fails its step, even an error the JVM cannot recover from, as a `CompletableFuture` does. A step
   whose stage fails with a `CompletionException`, as a dependent stage does, is recorded with the exception it wraps,
   which the run fails with.
@@ -659,7 +663,8 @@ PipelineOptions options = PipelineOptions.builder()
 - A failure is the error of its observation, and a rejection the event `rejected`, which the meter handler counts as
   `pipeline.step.rejected`.
 - `MicrometerObserver.builder(observationRegistry).stepObservations(false)` observes the runs only, leaving out the
-  observation of each step, whose calls are then made within the one of the run.
+  observation of each step, whose calls are then made within the one of the run. An `ObservationPredicate` of the
+  registry refusing `pipeline.step` does the same.
 - In a Reactor pipeline, the observation of a step is written into the context of its subscription, where the
   automatic context propagation of Reactor (`Hooks.enableAutomaticContextPropagation()`, which Spring Boot turns on
   with `spring.reactor.context-propagation=auto`) makes it current for the calls of the step.

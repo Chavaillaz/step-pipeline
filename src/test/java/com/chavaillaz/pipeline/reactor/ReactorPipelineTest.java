@@ -785,6 +785,21 @@ class ReactorPipelineTest {
         }
 
         @Test
+        @DisplayName("Rejects a run whose body wraps the rejection of a step, even when Reactor adds a trace to it")
+        void rejectsWrapped() {
+            ReactorPipeline<String, Boolean> pipeline = ReactorPipeline.<String>builder("wrapped")
+                    .options(options)
+                    .body((input, run) -> run.check("credit", () -> false, "no credit")
+                            .onErrorMap(error -> new IllegalStateException("refused", error))
+                            .checkpoint("credit"));
+
+            StepVerifier.create(pipeline.run("value")).verifyErrorMessage("refused");
+
+            assertThat(writer.single().outcome()).isEqualTo(Outcome.REJECTED);
+            assertThat(writer.single().decidingPaths()).containsExactly("credit");
+        }
+
+        @Test
         @DisplayName("Refuses a check without reason when called, rather than rejecting without one")
         void refusesCheckWithoutReason() {
             ReactorPipeline<String, Boolean> pipeline = ReactorPipeline.<String>builder("unexplained")

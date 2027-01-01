@@ -435,6 +435,32 @@ class PipelineNestedTest {
         }
 
         @Test
+        @DisplayName("Gives the body the exception the nested run wrapped a rejection in, which it can handle to go on")
+        void givesWrappedRejection() {
+            Pipeline<Integer, Integer> screening = Pipeline.<Integer>builder("screening")
+                    .options(options)
+                    .body((amount, run) -> {
+                        try {
+                            return run.pipeline("validate", validation, amount);
+                        } catch (RejectedException rejection) {
+                            throw new IllegalArgumentException("order refused", rejection);
+                        }
+                    });
+            Pipeline<String, Integer> intake = Pipeline.<String>builder("order-intake")
+                    .options(options)
+                    .body((input, run) -> {
+                        try {
+                            return run.pipeline("screen", screening, Integer.parseInt(input));
+                        } catch (IllegalArgumentException refused) {
+                            return 0;
+                        }
+                    });
+
+            assertThat(intake.run("-5")).isZero();
+            assertThat(outcomes(writer.single())).containsExactly(tuple("screen", FAILED));
+        }
+
+        @Test
         @DisplayName("Fails with a checked exception of the nested run as its own, its step failing with it")
         void failsChecked() {
             IOException gone = new IOException("disk gone");

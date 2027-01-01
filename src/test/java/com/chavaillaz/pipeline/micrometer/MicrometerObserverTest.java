@@ -242,10 +242,13 @@ class MicrometerObserverTest {
         assertThat(recorder.stopped).extracting(Observation.Context::getContextualName).containsExactly("runs");
     }
 
-    @Test
+    @ParameterizedTest(name = "Left out by the registry: {0}")
+    @ValueSource(booleans = {true, false})
     @DisplayName("Makes the observation of the run current in its steps when they are left out, whatever their thread")
-    void makesRunCurrent() {
-        PipelineOptions options = options(MicrometerObserver.builder(registry).stepObservations(false).build());
+    void makesRunCurrent(boolean byRegistry) {
+        registry.observationConfig().observationPredicate(
+                (name, context) -> !byRegistry || !name.equals(MicrometerObserver.STEP_OBSERVATION));
+        PipelineOptions options = options(MicrometerObserver.builder(registry).stepObservations(byRegistry).build());
         List<String> current = new CopyOnWriteArrayList<>();
         Runnable call = () -> current.add(currentName());
 

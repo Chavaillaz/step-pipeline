@@ -66,6 +66,9 @@ final class FutureSteps {
             scope.close();
         }
         CompletableFuture<T> recorded = new CompletableFuture<>();
+        // Completed by the body, such as timed out, the future cancels the step and the run nested in it: completed
+        // below, it finds the step ended already
+        whenEnded(recorded, (value, error) -> record.cancel());
         whenEnded(stage, (value, failure) -> {
             try {
                 if (failure == null) {

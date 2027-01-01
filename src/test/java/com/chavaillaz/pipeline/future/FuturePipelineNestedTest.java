@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -290,6 +291,43 @@ class FuturePipelineNestedTest {
                     .isInstanceOf(RejectedException.class)
                     .hasMessage("order-intake rejected by validate/amount: amount must be positive");
             assertThat(outcomes(writer.single())).containsExactly(tuple("validate", REJECTED));
+        }
+
+        @Test
+        @DisplayName("Cancels the nested run of a step whose future the body times out, its steps left not starting")
+        void cancelsWithStep() {
+            CompletableFuture<Integer> score = new CompletableFuture<>();
+            CompletableFuture<Integer> saved = new CompletableFuture<>();
+            AtomicBoolean blocked = new AtomicBoolean();
+            FuturePipeline<Integer, Integer> screening = FuturePipeline.<Integer>builder("screening")
+                    .options(options)
+                    .flatMap("score", amount -> score)
+                    .step("block", amount -> {
+                        blocked.set(true);
+                        return completedFuture(null);
+                    })
+                    .build();
+            FuturePipeline<Integer, Integer> intake = FuturePipeline.<Integer>builder("order-intake")
+                    .options(options)
+                    .body((amount, run) -> {
+                        CompletableFuture<Integer> screened = run.pipeline("screen", screening, amount);
+                        CompletableFuture<Integer> order = screened.exceptionally(error -> amount)
+                                .thenCompose(accepted -> run.step("persist", () -> saved));
+                        screened.completeExceptionally(new TimeoutException());
+                        return order;
+                    });
+
+            CompletableFuture<Integer> run = intake.run(4);
+            assertThat(score).isNotDone();
+            score.complete(100);
+            saved.complete(4);
+
+            assertThat(run).isCompletedWithValue(4);
+            assertThat(blocked).isFalse();
+            RunReport report = writer.single();
+            assertThat(outcomes(report)).containsExactly(tuple("screen", CANCELLED), tuple("persist", SUCCEEDED));
+            assertThat(outcomes(step(report, "screen").nested())).containsExactly(
+                    tuple("score", CANCELLED), tuple("block", NOT_RUN));
         }
 
         @Test
