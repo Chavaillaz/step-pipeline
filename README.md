@@ -313,7 +313,8 @@ INFO  checkout [ORD-4711] succeeded in 316 ms
   ends without a deadline. An executor starting a virtual thread per task has no such limit.
 
 Reactor, Mutiny and `CompletableFuture` pipelines run steps at once in their body instead, such as with `Mono.zip` or
-`thenCombine`.
+`thenCombine`. A blocking body does so by calling `run.step(...)` from the tasks of an executor and waiting for them,
+which also gives it their values.
 
 ### Nested pipelines
 

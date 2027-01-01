@@ -12,7 +12,8 @@ import org.jspecify.annotations.Nullable;
  * A step returns what its code returns, and throws what its code throws, once recorded. The exception type of a
  * step is the one of its code, so that a step throwing no checked exception needs no handling. Its code is not
  * called once the run ended, such as cancelled with the step it is nested in: the step throws a
- * {@link java.util.concurrent.CancellationException} then.
+ * {@link java.util.concurrent.CancellationException} then. Steps may be called from several threads at once, such as
+ * by the tasks of an executor the body waits for.
  */
 public interface PipelineRun {
 
