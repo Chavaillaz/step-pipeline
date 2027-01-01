@@ -128,7 +128,7 @@ final class ParallelGroup {
         return tested;
     }
 
-    private static Tested test(@Nullable StepPredicate<Object> condition, @Nullable Object value) {
+    private static Tested test(@Nullable StepPredicate<@Nullable Object> condition, @Nullable Object value) {
         try {
             boolean applies = condition == null || condition.test(value);
             return new Tested(applies ? null : StepOutcome.SKIPPED, null);

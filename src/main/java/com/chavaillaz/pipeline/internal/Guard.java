@@ -34,15 +34,15 @@ public final class Guard {
     }
 
     /**
-     * Gives the value of a supplier, or the fallback when it fails.
+     * Gives the value of a supplier, or the fallback when it fails or gives {@code null}.
      *
      * @param what     What the supplier does, completing "Could not ..."
      * @param supplier The supplier
-     * @param fallback The value given when it fails
+     * @param fallback The value given instead, which may be {@code null}
      * @param <T>      The type of the value
      * @return The value supplied, or the fallback
      */
-    public static <T> T get(String what, Supplier<? extends T> supplier, T fallback) {
+    public static <T extends @Nullable Object> T get(String what, Supplier<? extends T> supplier, T fallback) {
         try {
             T value = supplier.get();
             return value != null ? value : fallback;

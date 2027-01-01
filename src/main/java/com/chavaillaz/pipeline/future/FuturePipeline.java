@@ -185,7 +185,7 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
             // Cancelled while the step before ran: the steps left do not start, nor are their conditions evaluated
             return failedFuture(journal.endedBefore(step.name()));
         }
-        StepPredicate<Object> condition = step.condition();
+        StepPredicate<@Nullable Object> condition = step.condition();
         if (condition != null && journal.mayStart(step.kind())) {
             boolean applies;
             try {
@@ -222,11 +222,11 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
     /**
      * A step declared by a builder.
      */
-    private record FutureStep(String name, StepKind kind, @Nullable StepPredicate<Object> condition,
+    private record FutureStep(String name, StepKind kind, @Nullable StepPredicate<@Nullable Object> condition,
                               FutureAction action) implements DeclaredStep<FutureStep> {
 
         @Override
-        public FutureStep when(StepPredicate<Object> extra) {
+        public FutureStep when(StepPredicate<@Nullable Object> extra) {
             return new FutureStep(name, kind, Definition.and(condition, extra), action);
         }
 

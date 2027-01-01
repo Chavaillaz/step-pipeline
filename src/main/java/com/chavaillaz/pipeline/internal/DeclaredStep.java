@@ -1,5 +1,7 @@
 package com.chavaillaz.pipeline.internal;
 
+import org.jspecify.annotations.Nullable;
+
 import com.chavaillaz.pipeline.StepPredicate;
 
 /**
@@ -29,6 +31,6 @@ public interface DeclaredStep<S extends DeclaredStep<S>> {
      * @param condition The condition on the value the step is given
      * @return The step under that condition
      */
-    S when(StepPredicate<Object> condition);
+    S when(StepPredicate<@Nullable Object> condition);
 
 }

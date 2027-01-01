@@ -174,7 +174,7 @@ public final class ReactorPipeline<I, O> {
                 // Cancelled as the step before ended: the steps left do not start, nor are their conditions tested
                 return Mono.error(journal.endedBefore(step.name()));
             }
-            StepPredicate<Object> condition = step.condition();
+            StepPredicate<@Nullable Object> condition = step.condition();
             if (condition != null && journal.mayStart(step.kind())) {
                 boolean applies;
                 try {
@@ -212,11 +212,11 @@ public final class ReactorPipeline<I, O> {
     /**
      * A step declared by a builder.
      */
-    private record ReactorStep(String name, StepKind kind, @Nullable StepPredicate<Object> condition,
+    private record ReactorStep(String name, StepKind kind, @Nullable StepPredicate<@Nullable Object> condition,
                                ReactorAction action) implements DeclaredStep<ReactorStep> {
 
         @Override
-        public ReactorStep when(StepPredicate<Object> extra) {
+        public ReactorStep when(StepPredicate<@Nullable Object> extra) {
             return new ReactorStep(name, kind, Definition.and(condition, extra), action);
         }
 

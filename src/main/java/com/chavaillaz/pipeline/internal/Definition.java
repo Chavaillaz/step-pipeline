@@ -119,7 +119,7 @@ public record Definition<I extends @Nullable Object, S extends DeclaredStep<S>>(
      * @throws IllegalStateException If no step was declared, or the last one produces the value of the next ones,
      *                               which has to run for the value to exist
      */
-    public Definition<I, S> when(StepPredicate<Object> condition) {
+    public Definition<I, S> when(StepPredicate<@Nullable Object> condition) {
         return new Definition<>(name, options, logger, policy, key, conditioned(steps, lastCall, condition), lastCall);
     }
 
@@ -135,7 +135,7 @@ public record Definition<I extends @Nullable Object, S extends DeclaredStep<S>>(
      *                               the next ones, which has to run for the value to exist
      */
     public static <S extends DeclaredStep<S>> List<S> conditioned(List<S> steps, int lastCall,
-                                                                  StepPredicate<Object> condition) {
+                                                                  StepPredicate<@Nullable Object> condition) {
         requireNonNull(condition, "condition");
         if (lastCall < 0) {
             throw new IllegalStateException(
@@ -182,7 +182,8 @@ public record Definition<I extends @Nullable Object, S extends DeclaredStep<S>>(
      * @param second The condition added
      * @return The condition holding when both do
      */
-    public static StepPredicate<Object> and(@Nullable StepPredicate<Object> first, StepPredicate<Object> second) {
+    public static StepPredicate<@Nullable Object> and(@Nullable StepPredicate<@Nullable Object> first,
+                                                      StepPredicate<@Nullable Object> second) {
         return first == null ? second : value -> first.test(value) && second.test(value);
     }
 

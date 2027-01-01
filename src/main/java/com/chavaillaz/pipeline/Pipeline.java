@@ -173,7 +173,7 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
             // The rejection recorded ends the run here: this step and the next ones are reported as not run
             throw journal.stop(null);
         }
-        StepPredicate<Object> condition = step.condition();
+        StepPredicate<@Nullable Object> condition = step.condition();
         if (condition != null) {
             boolean applies;
             try {
@@ -227,11 +227,11 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
     /**
      * A step declared by a builder, run with the other steps of its group when it has one.
      */
-    record SyncStep(String name, StepKind kind, @Nullable StepPredicate<Object> condition, SyncAction action,
+    record SyncStep(String name, StepKind kind, @Nullable StepPredicate<@Nullable Object> condition, SyncAction action,
                     @Nullable ParallelGroup group) implements DeclaredStep<SyncStep> {
 
         @Override
-        public SyncStep when(StepPredicate<Object> extra) {
+        public SyncStep when(StepPredicate<@Nullable Object> extra) {
             return new SyncStep(name, kind, Definition.and(condition, extra), action, group);
         }
 
@@ -307,7 +307,7 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
          * @return The builder
          */
         public <R extends @Nullable Object> Builder<I, R> map(String name, StepFunction<? super O, ? extends R> step) {
-            StepFunction<Object, Object> function = Erased.of(requireNonNull(step, "step"));
+            StepFunction<@Nullable Object, @Nullable Object> function = Erased.of(requireNonNull(step, "step"));
             return add(declare(name, StepKind.TRANSFORM, (value, record) -> function.apply(value)));
         }
 
@@ -617,7 +617,7 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
          * @throws IllegalStateException If no step was declared yet
          */
         public Group<T> when(StepPredicate<? super T> condition) {
-            StepPredicate<Object> erased = Erased.of(requireNonNull(condition, "condition"));
+            StepPredicate<@Nullable Object> erased = Erased.of(requireNonNull(condition, "condition"));
             return new Group<>(Definition.conditioned(steps, lastCall, erased), lastCall);
         }
 
@@ -646,7 +646,7 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
     }
 
     private static SyncAction consuming(StepConsumer<?> step) {
-        StepConsumer<Object> consumer = Erased.of(step);
+        StepConsumer<@Nullable Object> consumer = Erased.of(step);
         return (value, record) -> {
             consumer.accept(value);
             return value;
@@ -654,8 +654,8 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
     }
 
     private static SyncAction checking(StepPredicate<?> condition, Function<?, String> reason) {
-        StepPredicate<Object> predicate = Erased.of(requireNonNull(condition, "condition"));
-        Function<Object, String> because = Erased.of(requireNonNull(reason, "reason"));
+        StepPredicate<@Nullable Object> predicate = Erased.of(requireNonNull(condition, "condition"));
+        Function<@Nullable Object, String> because = Erased.of(requireNonNull(reason, "reason"));
         return (value, record) -> {
             if (!predicate.test(value)) {
                 record.reject(because.apply(value));
@@ -669,8 +669,8 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
 
     private static List<SyncStep> ruleSteps(Iterable<?> rules, Function<?, String> name, RuleApplier<?, ?> rule) {
         requireNonNull(rules, "rules");
-        Function<Object, String> naming = Erased.of(requireNonNull(name, "name"));
-        RuleApplier<Object, Object> applier = Erased.of(requireNonNull(rule, "rule"));
+        Function<@Nullable Object, String> naming = Erased.of(requireNonNull(name, "name"));
+        RuleApplier<@Nullable Object, @Nullable Object> applier = Erased.of(requireNonNull(rule, "rule"));
         List<SyncStep> added = new ArrayList<>();
         for (@Nullable Object element : rules) {
             added.add(declare(naming.apply(element), StepKind.RULE, (value, record) -> {
