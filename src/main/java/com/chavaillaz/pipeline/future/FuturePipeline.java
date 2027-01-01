@@ -190,11 +190,12 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
             try {
                 applies = journal.test(condition, value);
             } catch (Throwable error) {
+                Throwable unwrapped = FutureSteps.unwrap(error);
                 StepRecord record = journal.startStep(step.name(), step.kind());
-                record.end(error);
+                record.end(unwrapped);
                 return record.outcome() == StepOutcome.REJECTED && record.continuesRun()
                         ? completedFuture(value)
-                        : FutureSteps.failed(error);
+                        : FutureSteps.failed(unwrapped);
             }
             if (!applies) {
                 journal.skip(step.name());
