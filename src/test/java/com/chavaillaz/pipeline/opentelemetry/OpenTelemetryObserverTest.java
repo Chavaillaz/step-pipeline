@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +19,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 
+import io.opentelemetry.api.baggage.Baggage;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.api.trace.StatusCode;
@@ -190,6 +192,36 @@ class OpenTelemetryObserverTest {
 
         assertThat(inStep.get()).isEqualTo(span("work").getSpanContext());
         assertThat(span("work").getParentSpanId()).isEqualTo(span("parallel").getSpanId());
+    }
+
+    @ParameterizedTest(name = "Spans of steps: {0}")
+    @ValueSource(booleans = {true, false})
+    @DisplayName("Keeps within a step what its body put in the context around it, its span staying a child of the run")
+    void keepsContextOfBody(boolean stepSpans) {
+        List<String> tenants = new ArrayList<>();
+        Runnable call = () -> {
+            tenants.add(String.valueOf(Baggage.current().getEntryValue("tenant")));
+            tracer().spanBuilder("call " + tenants.size()).startSpan().end();
+        };
+        Pipeline.<String>builder("intake")
+                .options(options(OpenTelemetryObserver.builder(OTEL.getOpenTelemetry()).stepSpans(stepSpans).build()))
+                .body((input, run) -> {
+                    Span batch = tracer().spanBuilder("batch").startSpan();
+                    Context.current().with(batch).with(Baggage.builder().put("tenant", "acme").build())
+                            .wrap(() -> run.step("save", call::run))
+                            .run();
+                    batch.end();
+                    run.step("notify", call::run);
+                    return input;
+                })
+                .run("value");
+
+        assertThat(tenants).containsExactly("acme", "null");
+        assertThat(span("call 1").getParentSpanId()).isEqualTo(span(stepSpans ? "save" : "batch").getSpanId());
+        assertThat(span("call 2").getParentSpanId()).isEqualTo(span(stepSpans ? "notify" : "intake").getSpanId());
+        if (stepSpans) {
+            assertThat(span("save").getParentSpanId()).isEqualTo(span("intake").getSpanId());
+        }
     }
 
     @Test

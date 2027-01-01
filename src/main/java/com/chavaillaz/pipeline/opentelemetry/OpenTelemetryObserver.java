@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
@@ -205,13 +206,14 @@ public final class OpenTelemetryObserver implements PipelineObserver {
     }
 
     /**
-     * The span of a run.
+     * The span of a run, and the thread running the code of the run within it, if any.
      */
     private final class RunSpan implements RunObservation {
 
         private final String pipeline;
         private final Span span;
         private final Context context;
+        private final AtomicReference<@Nullable Thread> thread = new AtomicReference<>();
 
         private RunSpan(String pipeline, Span span, Context context) {
             this.pipeline = pipeline;
@@ -221,8 +223,10 @@ public final class OpenTelemetryObserver implements PipelineObserver {
 
         @Override
         public StepObservation startStep(StepStart step) {
+            // On the thread of the run, its body may have put more in the context around the step, such as baggage
+            Context around = thread.get() == Thread.currentThread() ? Context.current() : context;
             if (!stepSpans) {
-                return new StepEvent(this, step.name());
+                return new StepEvent(this, step.name(), around);
             }
             Span stepSpan = tracer.spanBuilder(step.name())
                     .setParent(context)
@@ -230,12 +234,20 @@ public final class OpenTelemetryObserver implements PipelineObserver {
                     .setAttribute(PIPELINE_NAME, pipeline)
                     .setAttribute(PIPELINE_STEP, step.name())
                     .startSpan();
-            return new StepSpan(this, step.name(), stepSpan, context.with(stepSpan));
+            return new StepSpan(this, step.name(), stepSpan, around.with(stepSpan));
         }
 
         @Override
         public ObservationScope makeCurrent() {
-            return current(context);
+            ObservationScope scope = current(context);
+            if (!thread.compareAndSet(null, Thread.currentThread())) {
+                // A condition is tested in a scope of its own, which leaves the thread within the one of the run
+                return scope;
+            }
+            return () -> {
+                thread.set(null);
+                scope.close();
+            };
         }
 
         @Override
@@ -333,20 +345,22 @@ public final class OpenTelemetryObserver implements PipelineObserver {
 
         private final RunSpan run;
         private final String name;
+        private final Context context;
 
-        private StepEvent(RunSpan run, String name) {
+        private StepEvent(RunSpan run, String name, Context context) {
             this.run = run;
             this.name = name;
+            this.context = context;
         }
 
         @Override
         public ObservationScope makeCurrent() {
-            return run.makeCurrent();
+            return current(context);
         }
 
         @Override
         public Map<Object, Object> contextEntries() {
-            return ReactorInstrumentation.entries(run.context);
+            return ReactorInstrumentation.entries(context);
         }
 
         @Override
