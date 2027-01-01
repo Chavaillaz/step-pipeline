@@ -674,7 +674,14 @@ PipelineOptions options = PipelineOptions.builder()
   with `spring.reactor.context-propagation=auto`) makes it current for the calls of the step.
 
 An observer of its own implements `PipelineObserver`, which is given each run as it starts, and the observation it
-returns its steps and its end.
+returns its steps and its end. One only taking the report of each run is a lambda, which leaves the summary logged
+where a `SummaryWriter` replaces it:
+
+```java
+PipelineOptions options = PipelineOptions.builder()
+        .observer(run -> report -> auditTopic.send(report.key(), report.outcome()))
+        .build();
+```
 
 ### Testing
 

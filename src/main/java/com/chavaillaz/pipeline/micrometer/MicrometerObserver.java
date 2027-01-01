@@ -61,18 +61,8 @@ public final class MicrometerObserver implements PipelineObserver {
      */
     static final String CONTEXT_KEY = "micrometer.observation";
 
-    private static final StepObservation UNOBSERVED = new StepObservation() {
-
-        @Override
-        public ObservationScope makeCurrent() {
-            return ObservationScope.noop();
-        }
-
-        @Override
-        public void end(StepResult result) {
-            // The steps are not observed
-        }
-
+    private static final StepObservation UNOBSERVED = result -> {
+        // The steps are not observed
     };
 
     private final ObservationRegistry registry;
