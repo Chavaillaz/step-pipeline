@@ -593,7 +593,8 @@ FuturePipeline<OrderMessage, Order> intake = FuturePipeline.<OrderMessage>builde
   another thread starts its stage there, such as with `CompletableFuture.supplyAsync(supplier, executor)`.
 - The future of a run completed from outside, such as cancelled or timed out by `orTimeout`, cancels the run: its
   summary is written, the step running is cancelled, and no other step starts. The stage of that step is left
-  running, as other code may wait for it.
+  running, as other code may wait for it. In a body, the future of a step completed that way cancels the step, along
+  with the run nested in it.
 - Every exception fails its step, even an error the JVM cannot recover from, as a `CompletableFuture` does. A step
   whose stage fails with a `CompletionException`, as a dependent stage does, is recorded with the exception it wraps,
   which the run fails with.
