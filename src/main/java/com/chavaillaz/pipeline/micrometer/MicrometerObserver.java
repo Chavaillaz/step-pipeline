@@ -215,8 +215,7 @@ public final class MicrometerObserver implements PipelineObserver {
         @Override
         public StepObservation startStep(StepStart step) {
             if (!stepObservations) {
-                // A run the registry does not observe leaves its steps the observation around it, such as of a server
-                return observation.isNoop() ? UNOBSERVED : new StepUnobserved(this);
+                return unobserved();
             }
             Observation stepObservation = Observation.createNotStarted(STEP_OBSERVATION, registry)
                     .contextualName(step.name())
@@ -224,7 +223,15 @@ public final class MicrometerObserver implements PipelineObserver {
                     .lowCardinalityKeyValue("pipeline.name", pipeline)
                     .lowCardinalityKeyValue("pipeline.step", step.name())
                     .start();
-            return new StepObserved(stepObservation);
+            return stepObservation.isNoop() ? unobserved() : new StepObserved(stepObservation);
+        }
+
+        /**
+         * Gives a step without an observation of its own, left out by the observer or by the registry.
+         */
+        private StepObservation unobserved() {
+            // A run the registry does not observe leaves its steps the observation around it, such as of a server
+            return observation.isNoop() ? UNOBSERVED : new StepUnobserved(this);
         }
 
         @Override
