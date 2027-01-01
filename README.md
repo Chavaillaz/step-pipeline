@@ -170,7 +170,8 @@ void onOrder(OrderMessage message) {
 - The exception a step failed with comes out unchanged, a checked one being the cause of a `PipelineException`.
 - A check that did not hold throws a `RejectedException` naming the run, its step and its reason, such as
   `order-intake [ORD-4712] rejected by validate: amount must be positive`, to mark as not retryable in the error
-  handler of the application.
+  handler of the application. So does a step throwing a `RejectedException` or a subclass of it, which is then its
+  cause.
 
 `evaluate` never throws for a step, and returns how the run ended, to decide what to do with its input:
 

@@ -79,7 +79,8 @@ public final class Pipeline<I extends @Nullable Object, O extends @Nullable Obje
     /**
      * Runs the pipeline, writes the summary of the run, then returns the value produced, or throws what the run
      * ended with: the exception a step threw, unchanged unless checked, which a {@link PipelineException} then
-     * carries, and a {@link RejectedException} for a check that did not hold.
+     * carries, and a {@link RejectedException} describing the run for a check that did not hold, or for a
+     * {@link RejectedException} a step threw, which it then carries as its cause.
      *
      * @param input The input of the run
      * @return The value produced

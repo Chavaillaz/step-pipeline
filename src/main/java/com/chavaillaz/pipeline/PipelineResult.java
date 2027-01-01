@@ -41,8 +41,8 @@ public sealed interface PipelineResult<O extends @Nullable Object>
     /**
      * Gives the value of a successful run, or throws how the run ended otherwise: the exception a step was rejected
      * with or failed with, unchanged unless checked, which a {@link RejectedException} or a
-     * {@link PipelineException} then carries as its cause, and a {@link RejectedException} for a check that did not
-     * hold.
+     * {@link PipelineException} then carries as its cause, and a {@link RejectedException} describing the run for a
+     * check that did not hold, or for a {@link RejectedException} a step threw, which it then carries as its cause.
      *
      * @return The value the run produced
      */

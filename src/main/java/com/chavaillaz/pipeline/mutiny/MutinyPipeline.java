@@ -87,8 +87,9 @@ public final class MutinyPipeline<I extends @Nullable Object, O extends @Nullabl
 
     /**
      * Gives the run of the pipeline on an input, emitting the value produced, or failing as the run ended: with the
-     * exception a step failed or was rejected with, unchanged, and a {@link RejectedException} for a check that did
-     * not hold. The summary is written before.
+     * exception a step failed or was rejected with, unchanged, and a {@link RejectedException} describing the run for
+     * a check that did not hold, or for a {@link RejectedException} a step threw, which it then carries as its cause.
+     * The summary is written before.
      *
      * @param input The input of the run
      * @return The run

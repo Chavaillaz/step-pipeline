@@ -89,9 +89,10 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
 
     /**
      * Starts a run of the pipeline on an input, completing with the value produced, or exceptionally as the run
-     * ended: with the exception a step failed or was rejected with, unchanged, and a {@link RejectedException} for a
-     * check that did not hold. The summary is written before. Completed from outside, such as cancelled or timed
-     * out, the future cancels the run: the summary is written then, and no other step starts.
+     * ended: with the exception a step failed or was rejected with, unchanged, and a {@link RejectedException}
+     * describing the run for a check that did not hold, or for a {@link RejectedException} a step threw, which it then
+     * carries as its cause. The summary is written before. Completed from outside, such as cancelled or timed out, the
+     * future cancels the run: the summary is written then, and no other step starts.
      *
      * @param input The input of the run
      * @return The future of the run
