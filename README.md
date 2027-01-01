@@ -594,6 +594,8 @@ FuturePipeline<OrderMessage, Order> intake = FuturePipeline.<OrderMessage>builde
 
 - A step runs on the thread completing the one before, the first one on the thread calling `run`: a step to run on
   another thread starts its stage there, such as with `CompletableFuture.supplyAsync(supplier, executor)`.
+- By default, the rejection of a check or of a rule in a body only stops what is chained to its future, such as
+  `run.check(...).thenCompose(holds -> run.step("persist", ...))`: a step started beside it still runs.
 - The future of a run completed from outside, such as cancelled or timed out by `orTimeout`, cancels the run: its
   summary is written, the step running is cancelled, and no other step starts. The stage of that step is left
   running, as other code may wait for it. In a body, the future of a step completed that way cancels the step, along

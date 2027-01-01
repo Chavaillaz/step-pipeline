@@ -50,7 +50,9 @@ public interface FutureRun {
 
     /**
      * Starts a rule: a step verifying the input, which keeps running after an earlier rejection when the pipeline
-     * continues after one, and then completes with {@code null} rather than failing with its own.
+     * continues after one, and then completes with {@code null} rather than failing with its own. By default, its
+     * rejection only stops what is chained to its future, such as
+     * {@code run.rule(...).thenCompose(known -> run.step("persist", ...))}: a step started beside it still runs.
      *
      * @param name The name of the rule
      * @param rule The code starting the stage verifying the input, failing with a {@link RejectedException} to
@@ -64,7 +66,8 @@ public interface FutureRun {
     /**
      * Runs a rule verifying a condition at once, rejecting the input with the reason given when it does not hold:
      * with a {@link RejectedException}, or by completing with {@code false} when the pipeline continues after a
-     * rejection.
+     * rejection. By default, its rejection only stops what is chained to its future, such as
+     * {@code run.check(...).thenCompose(holds -> run.step("persist", ...))}: a step started beside it still runs.
      *
      * @param name      The name of the check
      * @param condition The condition the input has to meet
