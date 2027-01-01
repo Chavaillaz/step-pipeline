@@ -54,17 +54,10 @@ final class DefaultPipelineRun implements PipelineRun {
     @Override
     public <E extends Exception> void step(String name, StepAction<E> step) throws E {
         requireNonNull(step, "step");
-        StepRecord record = begin(name, StepKind.ACTION);
-        ObservationScope scope = record.enter();
-        try {
+        this.<@Nullable Object, E>step(name, () -> {
             step.run();
-            record.succeed();
-        } catch (Throwable error) {
-            record.end(stepError(error));
-            throw error;
-        } finally {
-            scope.close();
-        }
+            return null;
+        });
     }
 
     @Override

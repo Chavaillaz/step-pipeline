@@ -89,9 +89,10 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
 
     /**
      * Starts a run of the pipeline on an input, completing with the value produced, or exceptionally as the run
-     * ended: with the exception a step failed or was rejected with, unchanged, and a {@link RejectedException} for a
-     * check that did not hold. The summary is written before. Completed from outside, such as cancelled or timed
-     * out, the future cancels the run: the summary is written then, and no other step starts.
+     * ended: with the exception a step failed or was rejected with, unchanged, and a {@link RejectedException}
+     * describing the run for a check that did not hold, or for a {@link RejectedException} a step threw, which it then
+     * carries as its cause. The summary is written before. Completed from outside, such as cancelled or timed out, the
+     * future cancels the run: the summary is written then, and no other step starts.
      *
      * @param input The input of the run
      * @return The future of the run
@@ -184,17 +185,18 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
             // Cancelled while the step before ran: the steps left do not start, nor are their conditions evaluated
             return failedFuture(journal.endedBefore(step.name()));
         }
-        StepPredicate<Object> condition = step.condition();
+        StepPredicate<@Nullable Object> condition = step.condition();
         if (condition != null && journal.mayStart(step.kind())) {
             boolean applies;
             try {
                 applies = journal.test(condition, value);
             } catch (Throwable error) {
+                Throwable unwrapped = FutureSteps.unwrap(error);
                 StepRecord record = journal.startStep(step.name(), step.kind());
-                record.end(error);
+                record.end(unwrapped);
                 return record.outcome() == StepOutcome.REJECTED && record.continuesRun()
                         ? completedFuture(value)
-                        : FutureSteps.failed(error);
+                        : FutureSteps.failed(unwrapped);
             }
             if (!applies) {
                 journal.skip(step.name());
@@ -220,11 +222,11 @@ public final class FuturePipeline<I extends @Nullable Object, O extends @Nullabl
     /**
      * A step declared by a builder.
      */
-    private record FutureStep(String name, StepKind kind, @Nullable StepPredicate<Object> condition,
+    private record FutureStep(String name, StepKind kind, @Nullable StepPredicate<@Nullable Object> condition,
                               FutureAction action) implements DeclaredStep<FutureStep> {
 
         @Override
-        public FutureStep when(StepPredicate<Object> extra) {
+        public FutureStep when(StepPredicate<@Nullable Object> extra) {
             return new FutureStep(name, kind, Definition.and(condition, extra), action);
         }
 

@@ -202,6 +202,24 @@ class PipelineObserverTest {
     }
 
     @Test
+    @DisplayName("Gives an observer only taking the end of the runs the report of each, the summary still written")
+    void observesEndOnly() {
+        List<RunReport> reports = new CopyOnWriteArrayList<>();
+        Pipeline.<String>builder("observed")
+                .options(PipelineOptions.builder()
+                        .summaryWriter(writer)
+                        .observer(run -> reports::add)
+                        .build())
+                .step("work", value -> {
+                })
+                .build()
+                .run("value");
+
+        assertThat(reports).singleElement().isSameAs(writer.single());
+        assertThat(logs.events(GUARD)).isEmpty();
+    }
+
+    @Test
     @DisplayName("Gives a scope doing nothing")
     void givesNoopScope() {
         ObservationScope scope = ObservationScope.noop();

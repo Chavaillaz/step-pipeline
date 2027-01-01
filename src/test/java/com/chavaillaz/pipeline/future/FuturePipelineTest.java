@@ -163,6 +163,23 @@ class FuturePipelineTest {
         }
 
         @Test
+        @DisplayName("Records the exception a condition joining a stage failed with, rather than the one wrapping it")
+        void unwrapsCondition() {
+            IOException thrown = new IOException("Service down");
+            FuturePipeline<String, String> pipeline = FuturePipeline.<String>builder("joining")
+                    .options(options.toBuilder().rejectOn(IOException.class).build())
+                    .step("lookup", value -> completedFuture(null))
+                    .when(value -> CompletableFuture.<Boolean>failedFuture(thrown).join())
+                    .build();
+
+            assertThat(failure(pipeline.run("id"))).isSameAs(thrown);
+            RunReport report = writer.single();
+            assertThat(outcomes(report)).containsExactly(tuple("lookup", REJECTED));
+            assertThat(report.steps().getFirst().error()).isSameAs(thrown);
+            assertThat(report.decidingPaths()).containsExactly("lookup");
+        }
+
+        @Test
         @DisplayName("Fails a step giving no stage, and passes a null value on")
         void checksStages() {
             FuturePipeline<String, String> missing = FuturePipeline.<String>builder("missing")

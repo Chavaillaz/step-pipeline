@@ -23,37 +23,12 @@ final class Observers {
     private static final String CLOSE = "close the scope of an observation";
     private static final String LEAVE = "leave the scope of an observation";
 
-    private static final StepObservation NOOP_STEP = new StepObservation() {
-
-        @Override
-        public ObservationScope makeCurrent() {
-            return ObservationScope.noop();
-        }
-
-        @Override
-        public void end(StepResult result) {
-            // Nobody observes the step
-        }
-
+    private static final StepObservation NOOP_STEP = result -> {
+        // Nobody observes the step
     };
 
-    private static final RunObservation NOOP_RUN = new RunObservation() {
-
-        @Override
-        public StepObservation startStep(StepStart step) {
-            return NOOP_STEP;
-        }
-
-        @Override
-        public ObservationScope makeCurrent() {
-            return ObservationScope.noop();
-        }
-
-        @Override
-        public void end(RunReport report) {
-            // Nobody observes the run
-        }
-
+    private static final RunObservation NOOP_RUN = report -> {
+        // Nobody observes the run
     };
 
     private Observers() {

@@ -13,6 +13,7 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.reactivestreams.Publisher;
 import org.slf4j.Logger;
+import reactor.core.Exceptions;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -90,8 +91,9 @@ public final class ReactorPipeline<I, O> {
 
     /**
      * Gives the run of the pipeline on an input, emitting the value produced, or failing as the run ended: with the
-     * exception a step failed or was rejected with, unchanged, and a {@link RejectedException} for a check that did
-     * not hold. The summary is written before.
+     * exception a step failed or was rejected with, unchanged, and a {@link RejectedException} describing the run for
+     * a check that did not hold, or for a {@link RejectedException} a step threw, which it then carries as its cause.
+     * The summary is written before.
      *
      * @param input The input of the run
      * @return The run, completing empty when a body produced no value
@@ -143,7 +145,7 @@ public final class ReactorPipeline<I, O> {
                         : Erased.of(execute(input, journal));
             } catch (Throwable error) {
                 ReactorSteps.throwIfFatal(journal, null, error);
-                execution = Mono.error(error);
+                execution = Mono.error(Exceptions.unwrap(error));
             } finally {
                 scope.close();
             }
@@ -172,7 +174,7 @@ public final class ReactorPipeline<I, O> {
                 // Cancelled as the step before ended: the steps left do not start, nor are their conditions tested
                 return Mono.error(journal.endedBefore(step.name()));
             }
-            StepPredicate<Object> condition = step.condition();
+            StepPredicate<@Nullable Object> condition = step.condition();
             if (condition != null && journal.mayStart(step.kind())) {
                 boolean applies;
                 try {
@@ -180,10 +182,11 @@ public final class ReactorPipeline<I, O> {
                 } catch (Throwable error) {
                     StepRecord record = journal.startStep(step.name(), step.kind());
                     ReactorSteps.throwIfFatal(journal, record, error);
-                    record.end(error);
+                    Throwable unwrapped = Exceptions.unwrap(error);
+                    record.end(unwrapped);
                     return record.outcome() == StepOutcome.REJECTED && record.continuesRun()
                             ? Mono.just(value)
-                            : Mono.error(error);
+                            : Mono.error(unwrapped);
                 }
                 if (!applies) {
                     journal.skip(step.name());
@@ -209,11 +212,11 @@ public final class ReactorPipeline<I, O> {
     /**
      * A step declared by a builder.
      */
-    private record ReactorStep(String name, StepKind kind, @Nullable StepPredicate<Object> condition,
+    private record ReactorStep(String name, StepKind kind, @Nullable StepPredicate<@Nullable Object> condition,
                                ReactorAction action) implements DeclaredStep<ReactorStep> {
 
         @Override
-        public ReactorStep when(StepPredicate<Object> extra) {
+        public ReactorStep when(StepPredicate<@Nullable Object> extra) {
             return new ReactorStep(name, kind, Definition.and(condition, extra), action);
         }
 

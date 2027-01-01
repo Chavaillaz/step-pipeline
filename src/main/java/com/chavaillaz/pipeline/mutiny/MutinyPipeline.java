@@ -87,8 +87,9 @@ public final class MutinyPipeline<I extends @Nullable Object, O extends @Nullabl
 
     /**
      * Gives the run of the pipeline on an input, emitting the value produced, or failing as the run ended: with the
-     * exception a step failed or was rejected with, unchanged, and a {@link RejectedException} for a check that did
-     * not hold. The summary is written before.
+     * exception a step failed or was rejected with, unchanged, and a {@link RejectedException} describing the run for
+     * a check that did not hold, or for a {@link RejectedException} a step threw, which it then carries as its cause.
+     * The summary is written before.
      *
      * @param input The input of the run
      * @return The run
@@ -168,7 +169,7 @@ public final class MutinyPipeline<I extends @Nullable Object, O extends @Nullabl
                 // Cancelled as the step before ended: the steps left do not start, nor are their conditions tested
                 return Uni.createFrom().failure(journal.endedBefore(step.name()));
             }
-            StepPredicate<Object> condition = step.condition();
+            StepPredicate<@Nullable Object> condition = step.condition();
             if (condition != null && journal.mayStart(step.kind())) {
                 boolean applies;
                 try {
@@ -204,11 +205,11 @@ public final class MutinyPipeline<I extends @Nullable Object, O extends @Nullabl
     /**
      * A step declared by a builder.
      */
-    private record MutinyStep(String name, StepKind kind, @Nullable StepPredicate<Object> condition,
+    private record MutinyStep(String name, StepKind kind, @Nullable StepPredicate<@Nullable Object> condition,
                               MutinyAction action) implements DeclaredStep<MutinyStep> {
 
         @Override
-        public MutinyStep when(StepPredicate<Object> extra) {
+        public MutinyStep when(StepPredicate<@Nullable Object> extra) {
             return new MutinyStep(name, kind, Definition.and(condition, extra), action);
         }
 

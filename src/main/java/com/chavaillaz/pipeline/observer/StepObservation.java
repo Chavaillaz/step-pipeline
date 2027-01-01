@@ -7,6 +7,7 @@ import com.chavaillaz.pipeline.StepResult;
 /**
  * The observation of a step.
  */
+@FunctionalInterface
 public interface StepObservation {
 
     /**
@@ -15,9 +16,11 @@ public interface StepObservation {
      * publisher emits meanwhile, the scope is closed for the operators after the step, and the step made current again
      * for the publisher.
      *
-     * @return The scope to close on this same thread
+     * @return The scope to close on this same thread, doing nothing by default
      */
-    ObservationScope makeCurrent();
+    default ObservationScope makeCurrent() {
+        return ObservationScope.noop();
+    }
 
     /**
      * Gives the entries a Reactor pipeline writes into the context its step subscribes with, for the

@@ -44,7 +44,7 @@ final class ParallelGroup {
     ParallelGroup(Executor executor, @Nullable Duration timeout) {
         this.executor = executor;
         this.timeout = timeout;
-        this.timeoutNanos = timeout != null ? saturatedNanos(timeout) : Long.MAX_VALUE;
+        this.timeoutNanos = timeout != null ? Durations.saturatedNanos(timeout) : Long.MAX_VALUE;
     }
 
     /**
@@ -128,7 +128,7 @@ final class ParallelGroup {
         return tested;
     }
 
-    private static Tested test(@Nullable StepPredicate<Object> condition, @Nullable Object value) {
+    private static Tested test(@Nullable StepPredicate<@Nullable Object> condition, @Nullable Object value) {
         try {
             boolean applies = condition == null || condition.test(value);
             return new Tested(applies ? null : StepOutcome.SKIPPED, null);
@@ -284,14 +284,6 @@ final class ParallelGroup {
     private TimeoutException expired(StepRecord record) {
         return new TimeoutException("The step " + record.name() + " did not end within "
                 + Durations.format(requireNonNull(timeout)));
-    }
-
-    private static long saturatedNanos(Duration duration) {
-        try {
-            return duration.toNanos();
-        } catch (ArithmeticException tooLong) {
-            return Long.MAX_VALUE;
-        }
     }
 
     /**

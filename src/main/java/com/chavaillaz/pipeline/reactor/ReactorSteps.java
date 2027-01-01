@@ -74,7 +74,8 @@ final class ReactorSteps {
                 built = requireNonNull(factory.create(record), "The step " + name + " gave no publisher");
             } catch (Throwable error) {
                 throwIfFatal(journal, record, error);
-                built = Mono.error(error);
+                // As the operators of Reactor do for a checked exception thrown through Exceptions.propagate
+                built = Mono.error(Exceptions.unwrap(error));
             } finally {
                 scope.close();
             }

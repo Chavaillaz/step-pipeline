@@ -14,9 +14,12 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -58,6 +61,31 @@ class PipelineBodyTest {
         assertThat(saved).containsExactly("42");
         assertThat(outcomes(writer.single())).containsExactly(
                 tuple("parse", SUCCEEDED), tuple("double", SUCCEEDED), tuple("save", SUCCEEDED));
+    }
+
+    @Test
+    @DisplayName("Records the steps the body runs at once on other threads, whose values it combines")
+    void recordsStepsAtOnce() {
+        CyclicBarrier together = new CyclicBarrier(2);
+        Pipeline<String, String> pipeline = Pipeline.<String>builder("quote")
+                .options(options)
+                .body((input, run) -> {
+                    try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+                        Future<String> customer = executor.submit(() -> run.step("customer", () -> {
+                            together.await(10, TimeUnit.SECONDS);
+                            return StepContext.current().name();
+                        }));
+                        Future<String> price = executor.submit(() -> run.step("price", () -> {
+                            together.await(10, TimeUnit.SECONDS);
+                            return StepContext.current().name();
+                        }));
+                        return customer.get() + ", " + price.get();
+                    }
+                });
+
+        assertThat(pipeline.run("value")).isEqualTo("customer, price");
+        assertThat(outcomes(writer.single())).containsExactlyInAnyOrder(
+                tuple("customer", SUCCEEDED), tuple("price", SUCCEEDED));
     }
 
     @Test

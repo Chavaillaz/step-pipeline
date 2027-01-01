@@ -170,7 +170,8 @@ void onOrder(OrderMessage message) {
 - The exception a step failed with comes out unchanged, a checked one being the cause of a `PipelineException`.
 - A check that did not hold throws a `RejectedException` naming the run, its step and its reason, such as
   `order-intake [ORD-4712] rejected by validate: amount must be positive`, to mark as not retryable in the error
-  handler of the application.
+  handler of the application. So does a step throwing a `RejectedException` or a subclass of it, which is then its
+  cause.
 
 `evaluate` never throws for a step, and returns how the run ended, to decide what to do with its input:
 
@@ -312,7 +313,8 @@ INFO  checkout [ORD-4711] succeeded in 316 ms
   ends without a deadline. An executor starting a virtual thread per task has no such limit.
 
 Reactor, Mutiny and `CompletableFuture` pipelines run steps at once in their body instead, such as with `Mono.zip` or
-`thenCombine`.
+`thenCombine`. A blocking body does so by calling `run.step(...)` from the tasks of an executor and waiting for them,
+which also gives it their values.
 
 ### Nested pipelines
 
@@ -594,6 +596,8 @@ FuturePipeline<OrderMessage, Order> intake = FuturePipeline.<OrderMessage>builde
 
 - A step runs on the thread completing the one before, the first one on the thread calling `run`: a step to run on
   another thread starts its stage there, such as with `CompletableFuture.supplyAsync(supplier, executor)`.
+- By default, the rejection of a check or of a rule in a body only stops what is chained to its future, such as
+  `run.check(...).thenCompose(holds -> run.step("persist", ...))`: a step started beside it still runs.
 - The future of a run completed from outside, such as cancelled or timed out by `orTimeout`, cancels the run: its
   summary is written, the step running is cancelled, and no other step starts. The stage of that step is left
   running, as other code may wait for it. In a body, the future of a step completed that way cancels the step, along
@@ -670,7 +674,14 @@ PipelineOptions options = PipelineOptions.builder()
   with `spring.reactor.context-propagation=auto`) makes it current for the calls of the step.
 
 An observer of its own implements `PipelineObserver`, which is given each run as it starts, and the observation it
-returns its steps and its end.
+returns its steps and its end. One only taking the report of each run is a lambda, which leaves the summary logged
+where a `SummaryWriter` replaces it:
+
+```java
+PipelineOptions options = PipelineOptions.builder()
+        .observer(run -> report -> auditTopic.send(report.key(), report.outcome()))
+        .build();
+```
 
 ### Testing
 

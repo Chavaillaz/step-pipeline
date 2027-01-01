@@ -194,7 +194,7 @@ public final class RunJournal {
      * @return Whether the condition holds
      * @throws Exception If the condition cannot be evaluated
      */
-    public boolean test(StepPredicate<Object> condition, @Nullable Object value) throws Exception {
+    public boolean test(StepPredicate<@Nullable Object> condition, @Nullable Object value) throws Exception {
         ObservationScope scope = enter();
         try {
             return condition.test(value);
@@ -401,10 +401,9 @@ public final class RunJournal {
      * @param <O>   The type of the value the run would have produced
      * @return How the run ended, as first completed
      */
-    @SuppressWarnings("unchecked")
     public <O extends @Nullable Object> PipelineResult<O> completeExceptionally(Throwable error) {
         // No value without a successful run: the result built is a rejection or a failure
-        return finish((O) null, requireNonNull(error, "error"), false);
+        return finish(null, requireNonNull(error, "error"), false);
     }
 
     /**
@@ -415,7 +414,7 @@ public final class RunJournal {
     }
 
     @SuppressWarnings("unchecked")
-    private <O extends @Nullable Object> PipelineResult<O> finish(O value, @Nullable Throwable error,
+    private <O extends @Nullable Object> PipelineResult<O> finish(@Nullable O value, @Nullable Throwable error,
                                                                   boolean cancelled) {
         RunReport report;
         PipelineResult<O> built;
@@ -431,9 +430,10 @@ public final class RunJournal {
             for (int i = steps.size(); i < plan.size(); i++) {
                 results.add(StepResult.of(plan.get(i), StepOutcome.NOT_RUN));
             }
-            report = report(results, value, error, cancelled);
+            report = report(results, error, cancelled);
             built = switch (report.outcome()) {
-                case SUCCEEDED -> new PipelineResult.Succeeded<>(value, report);
+                // Null when its type admits it, or when the body of a Reactor pipeline completed empty
+                case SUCCEEDED -> new PipelineResult.Succeeded<>(Erased.of(value), report);
                 case REJECTED -> new PipelineResult.Rejected<>(report);
                 case FAILED -> new PipelineResult.Failed<>(requireNonNull(report.error()), report);
                 case CANCELLED -> new PipelineResult.Failed<>(new CancellationException("Run cancelled"), report);
@@ -463,8 +463,7 @@ public final class RunJournal {
         }
     }
 
-    private RunReport report(List<StepResult> results, @Nullable Object value, @Nullable Throwable error,
-                             boolean cancelled) {
+    private RunReport report(List<StepResult> results, @Nullable Throwable error, boolean cancelled) {
         List<StepResult> rejections = results.stream()
                 .filter(step -> step.outcome() == StepOutcome.REJECTED)
                 .toList();
