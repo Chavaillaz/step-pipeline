@@ -35,6 +35,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 import reactor.core.Disposable;
+import reactor.core.Exceptions;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -230,6 +231,40 @@ class ReactorPipelineTest {
 
             StepVerifier.create(pipeline.run("id")).verifyErrorMatches(error -> error == thrown);
             assertThat(writer.single().outcome()).isEqualTo(Outcome.REJECTED);
+        }
+
+        @Test
+        @DisplayName("Records a checked exception thrown through Exceptions.propagate, rather than the one wrapping it")
+        void unwrapsPropagated() {
+            IOException thrown = new IOException("Bad JSON");
+            PipelineOptions rejecting = options.toBuilder().rejectOn(IOException.class).build();
+            ReactorPipeline<String, String> step = ReactorPipeline.<String>builder("step")
+                    .options(rejecting)
+                    .<String>map("parse", value -> {
+                        throw Exceptions.propagate(thrown);
+                    })
+                    .build();
+            ReactorPipeline<String, String> condition = ReactorPipeline.<String>builder("condition")
+                    .options(rejecting)
+                    .step("parse", value -> Mono.empty())
+                    .when(value -> {
+                        throw Exceptions.propagate(thrown);
+                    })
+                    .build();
+            ReactorPipeline<String, String> body = ReactorPipeline.<String>builder("body")
+                    .options(rejecting)
+                    .body((input, run) -> {
+                        throw Exceptions.propagate(thrown);
+                    });
+
+            for (ReactorPipeline<String, String> pipeline : List.of(step, condition, body)) {
+                StepVerifier.create(pipeline.run("id")).verifyErrorMatches(error -> error == thrown);
+            }
+
+            assertThat(writer.reports()).extracting(RunReport::error).containsOnly(thrown);
+            assertThat(writer.reports()).extracting(RunReport::outcome).containsOnly(Outcome.REJECTED);
+            assertThat(writer.reports()).extracting(RunReport::decidingPaths)
+                    .containsExactly(List.of("parse"), List.of("parse"), List.of());
         }
 
         @Test

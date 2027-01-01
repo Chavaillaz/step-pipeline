@@ -13,6 +13,7 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.reactivestreams.Publisher;
 import org.slf4j.Logger;
+import reactor.core.Exceptions;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -143,7 +144,7 @@ public final class ReactorPipeline<I, O> {
                         : Erased.of(execute(input, journal));
             } catch (Throwable error) {
                 ReactorSteps.throwIfFatal(journal, null, error);
-                execution = Mono.error(error);
+                execution = Mono.error(Exceptions.unwrap(error));
             } finally {
                 scope.close();
             }
@@ -180,10 +181,11 @@ public final class ReactorPipeline<I, O> {
                 } catch (Throwable error) {
                     StepRecord record = journal.startStep(step.name(), step.kind());
                     ReactorSteps.throwIfFatal(journal, record, error);
-                    record.end(error);
+                    Throwable unwrapped = Exceptions.unwrap(error);
+                    record.end(unwrapped);
                     return record.outcome() == StepOutcome.REJECTED && record.continuesRun()
                             ? Mono.just(value)
-                            : Mono.error(error);
+                            : Mono.error(unwrapped);
                 }
                 if (!applies) {
                     journal.skip(step.name());
