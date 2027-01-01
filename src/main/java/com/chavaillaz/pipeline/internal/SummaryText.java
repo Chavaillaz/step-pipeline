@@ -100,7 +100,7 @@ public final class SummaryText {
 
     /**
      * Gives the reason of a run that no step shows: the whole reason of a run ended outside of its steps, or the one
-     * of a rejection thrown outside of them after steps rejected the input.
+     * of an exception rejecting the run that was thrown outside of them, after steps rejected the input.
      *
      * @param report What the run did
      * @return The reason, or {@code null} when the steps show it
@@ -111,12 +111,29 @@ public final class SummaryText {
             return report.reason();
         }
         Throwable error = report.error();
-        if (report.outcome() != Outcome.REJECTED || error == null
-                || report.steps().stream().anyMatch(step -> step.error() == error)) {
+        if (report.outcome() != Outcome.REJECTED || error == null || repeatsStep(error, report.steps())) {
             return null;
         }
         String reason = Results.reasonOf(error);
         return deciding.stream().anyMatch(step -> reason.equals(step.reason())) ? null : reason;
+    }
+
+    /**
+     * Tells whether an exception is the one of a step, or wraps a rejection without a message of its own, such as an
+     * {@code ExecutionException}.
+     */
+    private static boolean repeatsStep(Throwable error, List<StepResult> steps) {
+        Throwable wrapper = null;
+        for (Throwable cause : Results.chainOf(error)) {
+            if (wrapper != null && !Results.reasonOf(wrapper).equals(Guard.text(cause))) {
+                return false;
+            }
+            if (cause instanceof StopSignal || steps.stream().anyMatch(step -> step.error() == cause)) {
+                return true;
+            }
+            wrapper = cause;
+        }
+        return false;
     }
 
     private static boolean shownNotes(RunReport report) {

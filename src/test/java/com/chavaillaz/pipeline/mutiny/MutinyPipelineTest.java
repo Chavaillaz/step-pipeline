@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 
+import io.smallrye.mutiny.CompositeException;
 import io.smallrye.mutiny.Context;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
@@ -590,6 +591,42 @@ class MutinyPipelineTest {
             assertThat(continuing.evaluate(-1).await().indefinitely().outcome()).isEqualTo(Outcome.REJECTED);
             assertThat(stopping.evaluate(-1).await().indefinitely().outcome()).isEqualTo(Outcome.REJECTED);
             assertThat(seen.get()).isInstanceOf(RejectedException.class).hasMessage("must be positive");
+        }
+
+        @Test
+        @DisplayName("Rejects a run whose body wraps the rejection of a step, and fails one failing to handle it")
+        void tellsWrappingFromFailing() {
+            MutinyPipeline<Boolean, Boolean> pipeline = MutinyPipeline.<Boolean>builder("recovering")
+                    .options(options)
+                    .body((wrapping, run) -> {
+                        Uni<Boolean> credit = run.check("credit", () -> false, "no credit");
+                        return wrapping
+                                ? credit.onFailure().transform(error -> new IllegalStateException("refused", error))
+                                : credit.onFailure().recoverWithItem(() -> {
+                                    throw new IllegalStateException("fallback down");
+                                });
+                    });
+
+            subscribe(pipeline.run(true)).awaitFailure().assertFailedWith(IllegalStateException.class, "refused");
+            subscribe(pipeline.run(false)).awaitFailure().assertFailedWith(CompositeException.class);
+
+            assertThat(writer.reports()).extracting(RunReport::outcome)
+                    .containsExactly(Outcome.REJECTED, Outcome.FAILED);
+        }
+
+        @Test
+        @DisplayName("Rejects a run whose body collects the failures of its steps, the only one being a rejection")
+        void rejectsCollected() {
+            MutinyPipeline<String, List<Boolean>> pipeline = MutinyPipeline.<String>builder("collecting")
+                    .options(options)
+                    .body((input, run) -> Uni.join()
+                            .all(run.check("credit", () -> false, "no credit"), run.check("stock", () -> true, "none"))
+                            .andCollectFailures());
+
+            subscribe(pipeline.run("value")).awaitFailure().assertFailedWith(CompositeException.class);
+
+            assertThat(writer.single().outcome()).isEqualTo(Outcome.REJECTED);
+            assertThat(writer.single().decidingPaths()).containsExactly("credit");
         }
 
         @Test

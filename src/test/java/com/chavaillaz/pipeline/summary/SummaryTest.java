@@ -3,11 +3,14 @@ package com.chavaillaz.pipeline.summary;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.logging.log4j.Level;
@@ -373,6 +376,50 @@ class SummaryTest {
 
             assertThat(logs.message("com.chavaillaz.pipeline.shipping"))
                     .isEqualTo("shipping rejected by reserve in <0.1 ms: ✘ reserve <0.1 ms (out of stock)");
+        }
+
+        @Test
+        @DisplayName("Shows the message of an exception wrapping the rejection of a step, unless it only repeats it")
+        void showsWrappedRejection() {
+            Pipeline<String, String> shipping = Pipeline.<String>builder("shipping")
+                    .options(PipelineOptions.builder().ticker(ticker).build())
+                    .onRejection(RejectionPolicy.CONTINUE)
+                    .body((message, run) -> {
+                        run.check("stock", () -> false, "out of stock");
+                        try {
+                            return run.step("reserve", () -> "reserved");
+                        } catch (RejectedException rejection) {
+                            throw message.isEmpty()
+                                    ? new IllegalStateException(new ExecutionException(rejection))
+                                    : new IllegalStateException(message, rejection);
+                        }
+                    });
+
+            shipping.evaluate("not shipped");
+            shipping.evaluate("");
+
+            assertThat(logs.events("com.chavaillaz.pipeline.shipping"))
+                    .allSatisfy(event -> assertThat(event.getLevel()).isEqualTo(Level.WARN))
+                    .extracting(event -> event.getMessage().getFormattedMessage())
+                    .containsExactly("shipping rejected by stock in <0.1 ms (not shipped): "
+                            + "✘ stock <0.1 ms (out of stock), · reserve",
+                            "shipping rejected by stock in <0.1 ms: ✘ stock <0.1 ms (out of stock), · reserve");
+        }
+
+        @Test
+        @DisplayName("Shows once the reason of a step rejected with an exception whose message only repeats its cause")
+        void showsRepeatedCauseOnce() {
+            Pipeline<String, String> intake = Pipeline.<String>builder("intake")
+                    .options(PipelineOptions.builder().ticker(ticker).rejectOn(UncheckedIOException.class).build())
+                    .step("parse", value -> {
+                        throw new UncheckedIOException(new IOException("bad amount"));
+                    })
+                    .build();
+
+            intake.evaluate("value");
+
+            assertThat(logs.message("com.chavaillaz.pipeline.intake")).isEqualTo(
+                    "intake rejected by parse in <0.1 ms: ✘ parse <0.1 ms (java.io.IOException: bad amount)");
         }
 
         @Test

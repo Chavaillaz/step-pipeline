@@ -225,6 +225,9 @@ WARN  order-validation rejected by amount, currency in 0.3 ms
 ```
 
 Whatever the policy, a body catching the rejection of a step goes on, but the run still ends rejected by that step.
+So does a run whose body throws an exception wrapping that rejection: `run` then throws it unchanged, or as the cause of
+a `RejectedException` when it is checked, such as the `ExecutionException` of a step run on another thread. A
+[nested](#nested-pipelines) run fails its step with that exception instead.
 
 ### What a step says
 
@@ -389,8 +392,8 @@ java.net.SocketTimeoutException: Read timed out
 
 - **The level follows the outcome**: `INFO` when the run succeeded, `WARN` when it was rejected or cancelled,
   `ERROR` when it failed. A failure carries its exception, whose stack trace lands in the same event, while a
-  rejection carries none. A body failing with an exception that wraps the one of a step fails at that step: the
-  summary shows the exception of the step, while `pipeline.reason` and the stack trace show the wrapping one.
+  rejection carries none. A body failing with an exception that wraps the one a step failed with fails at that step:
+  the summary shows the exception of the step, while `pipeline.reason` and the stack trace show the wrapping one.
 - **A slow run**, taking longer than the duration given to `slowRun(...)` of the options, says so after its duration,
   and is logged at least at the level given with it, so that a run succeeding in 3 s rather than 50 ms is noticed
   without a dashboard: `order-intake [ORD-4714] succeeded in 3.12 s, slower than 1.00 s`. Durations are

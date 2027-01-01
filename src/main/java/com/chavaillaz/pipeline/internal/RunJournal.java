@@ -36,6 +36,11 @@ import com.chavaillaz.pipeline.summary.SummaryWriter;
  */
 public final class RunJournal {
 
+    /**
+     * The exception by which Mutiny joins several, told by its name as Mutiny is optional.
+     */
+    private static final String MUTINY_COMPOSITE = "io.smallrye.mutiny.CompositeException";
+
     private final RunSettings<?> settings;
     private final @Nullable StepRecord parent;
     private final long start;
@@ -266,7 +271,7 @@ public final class RunJournal {
      * @return The exception, without stack trace
      */
     public RuntimeException stop(@Nullable String reason) {
-        return new StopSignal(reason);
+        return new StopSignal(this, reason);
     }
 
     /**
@@ -480,6 +485,11 @@ public final class RunJournal {
             outcome = Outcome.REJECTED;
             runError = error;
             reason = Results.reasons(rejections, stepErrors.contains(error) ? null : Results.reasonOf(error));
+        } else if (parent == null && !rejections.isEmpty() && wrapsRejection(error, results)) {
+            // A nested run fails its step instead, whose exception the outer body may catch to go on
+            outcome = Outcome.REJECTED;
+            runError = error;
+            reason = Results.reasons(rejections, null);
         } else {
             outcome = Outcome.FAILED;
             runError = error;
@@ -487,6 +497,29 @@ public final class RunJournal {
         }
         return new RunReport(pipeline(), key, outcome, elapsed(ticker()), results, attributes, notes, reason,
                 runError);
+    }
+
+    /**
+     * Tells whether the exception the run ended with only wraps the rejection of one of its steps. It does more when a
+     * step failed with it, or with one of its causes, or when Mutiny joined another exception to the rejection, such
+     * as the one of the code failing to handle it.
+     */
+    private boolean wrapsRejection(Throwable error, List<StepResult> steps) {
+        for (Throwable cause : Results.chainOf(error)) {
+            if (cause instanceof StopSignal stop && stop.ends(this)) {
+                return true;
+            }
+            for (StepResult step : steps) {
+                if (step.error() == cause) {
+                    return step.outcome() == StepOutcome.REJECTED;
+                }
+            }
+            // The suppressed exceptions of others are a trace, or the failure to close a resource
+            if (cause.getSuppressed().length > 0 && MUTINY_COMPOSITE.equals(cause.getClass().getName())) {
+                return false;
+            }
+        }
+        return false;
     }
 
     private void write(RunReport report) {
