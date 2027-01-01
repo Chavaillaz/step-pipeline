@@ -431,7 +431,7 @@ public final class RunJournal {
             for (int i = steps.size(); i < plan.size(); i++) {
                 results.add(StepResult.of(plan.get(i), StepOutcome.NOT_RUN));
             }
-            report = report(results, value, error, cancelled);
+            report = report(results, error, cancelled);
             built = switch (report.outcome()) {
                 case SUCCEEDED -> new PipelineResult.Succeeded<>(value, report);
                 case REJECTED -> new PipelineResult.Rejected<>(report);
@@ -463,8 +463,7 @@ public final class RunJournal {
         }
     }
 
-    private RunReport report(List<StepResult> results, @Nullable Object value, @Nullable Throwable error,
-                             boolean cancelled) {
+    private RunReport report(List<StepResult> results, @Nullable Throwable error, boolean cancelled) {
         List<StepResult> rejections = results.stream()
                 .filter(step -> step.outcome() == StepOutcome.REJECTED)
                 .toList();
